@@ -269,11 +269,22 @@ def export_folha_excel(folha):
 class HoleriteExporter:
     """Classe para exportação de holerite individual"""
     
-    def __init__(self, folha, funcionario):
+    def __init__(self, folha, funcionario, evento=None):
         self.folha = folha
         self.funcionario = funcionario
         self.resumo = folha.resumos.filter(funcionario=funcionario).first()
         self.itens = folha.itens.filter(funcionario=funcionario).select_related('provento_desconto')
+        self.evento = evento
+        if evento:
+            self.resumo = None
+            self.itens = evento.itens.filter(funcionario=funcionario).select_related('provento_desconto')
+            if evento.tipo_evento == 'AD':
+                from types import SimpleNamespace
+                self.itens = [SimpleNamespace(
+                    provento_desconto=SimpleNamespace(nome=evento.descricao, tipo='P'),
+                    valor_lancado=ad.valor,
+                ) for ad in evento.get_adiantamentos().filter(funcionario=funcionario)]
+
     
     def export_pdf(self):
         """Exporta o holerite para PDF"""
@@ -331,7 +342,7 @@ class HoleriteExporter:
         )
         
         # Cabeçalho
-        title = Paragraph("CONTRACHEQUE / HOLERITE", title_style)
+        title = Paragraph("RECIBO DE ADIANTAMENTO" if self.evento and self.evento.tipo_evento == "AD" else "CONTRACHEQUE / HOLERITE", title_style)
         elements.append(title)
         
         subtitle = Paragraph(
@@ -386,7 +397,7 @@ class HoleriteExporter:
             ['PROVENTOS', 'VALOR']
         ]
         
-        proventos = self.itens.filter(provento_desconto__tipo='P').order_by('provento_desconto__nome')
+        proventos = sorted((i for i in self.itens if i.provento_desconto.tipo == 'P'), key=lambda i: i.provento_desconto.nome)
         for item in proventos:
             proventos_data.append([
                 item.provento_desconto.nome,
@@ -420,7 +431,7 @@ class HoleriteExporter:
             ['DESCONTOS', 'VALOR']
         ]
         
-        descontos = self.itens.filter(provento_desconto__tipo='D').order_by('provento_desconto__nome')
+        descontos = sorted((i for i in self.itens if i.provento_desconto.tipo == 'D'), key=lambda i: i.provento_desconto.nome)
         for item in descontos:
             descontos_data.append([
                 item.provento_desconto.nome,
@@ -523,9 +534,9 @@ class HoleriteExporter:
         return buffer
 
 
-def export_holerite_pdf(folha, funcionario):
+def export_holerite_pdf(folha, funcionario, evento=None):
     """Helper function para exportar holerite individual em PDF"""
-    exporter = HoleriteExporter(folha, funcionario)
+    exporter = HoleriteExporter(folha, funcionario, evento=evento)
     buffer = exporter.export_pdf()
     
     response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
@@ -639,12 +650,8 @@ class RelatorioPagamentoExporter:
         
         if self.evento and self.evento.tipo_evento == 'AD':
             # Evento de Adiantamento Quinzenal
-            from funcionarios.models import Adiantamento
-            ads = Adiantamento.objects.filter(
-                data_adiantamento__month=self.folha.mes,
-                data_adiantamento__year=self.folha.ano
-            ).select_related('funcionario', 'funcionario__funcao', 'funcionario__setor').order_by('funcionario__nome_completo')
-            
+            ads = self.evento.get_resumos_adiantamento()
+
             headers = ['Nº', 'Colaborador / Cargo / Setor', 'Chave PIX', 'Valor Adiantamento', 'Situação', 'Visto / Assinatura']
             col_widths = [1.2*cm, 7.5*cm, 5.0*cm, 3.5*cm, 3.5*cm, 6.0*cm]
             

@@ -166,7 +166,9 @@ class FolhaService:
             )
 
             # Seleciona funcionários da competência
-            funcionarios = [c.funcionario for c in folha.contratos_ativos.all()]
+            funcionarios = list(Funcionario.objects.filter(
+                contratos__in=folha.contratos_ativos.all()
+            ).distinct())
             if filtros:
                 from funcionarios.models import Funcionario as FuncModel
                 qs = FuncModel.objects.filter(pk__in=[f.pk for f in funcionarios])
@@ -188,6 +190,7 @@ class FolhaService:
 
                 from funcionarios.models import Adiantamento as AdModel
                 adiantamento_obj = AdModel.objects.create(
+                    evento_pagamento=evento,
                     funcionario=funcionario,
                     data_adiantamento=data_evento,
                     valor=valor_adiantamento,

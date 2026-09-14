@@ -43,12 +43,7 @@ def folha_detail(request, pk):
     if evento_selecionado:
         from decimal import Decimal
         if evento_selecionado.tipo_evento == 'AD':
-            # Evento de Adiantamento: busca diretamente da tabela de Adiantamentos
-            from funcionarios.models import Adiantamento
-            adiantamentos = Adiantamento.objects.filter(
-                data_adiantamento__month=folha.mes,
-                data_adiantamento__year=folha.ano
-            ).select_related('funcionario').order_by('funcionario__nome_completo')
+            adiantamentos = evento_selecionado.get_resumos_adiantamento()
 
             for ad in adiantamentos:
                 resumo_evento_list.append({
@@ -59,7 +54,6 @@ def folha_detail(request, pk):
                     'pago': ad.pago,
                     'data_pagamento': ad.data_pagamento,
                     'itens': [],
-                    'adiantamento_id': ad.pk,
                 })
         else:
             # Demais eventos (Pagamento Final, 13º, Férias): agrupa itens do evento por funcionário
@@ -148,27 +142,14 @@ def evento_funcionario_toggle_pago(request, evento_pk, funcionario_pk):
     funcionario = get_object_or_404(Funcionario, pk=funcionario_pk)
 
     if evento.tipo_evento == 'AD':
-        ad = Adiantamento.objects.filter(
-            funcionario=funcionario,
-            data_adiantamento__month=folha.mes,
-            data_adiantamento__year=folha.ano
-        ).first()
-
-        if not ad:
-            messages.error(request, 'Nenhum adiantamento encontrado para este funcionário nesta competência.')
+        ads = evento.get_adiantamentos().filter(funcionario=funcionario)
+        if not ads.exists():
+            messages.error(request, 'Nenhum adiantamento encontrado para este funcionário neste evento.')
             return redirect(f"{redirect('folha:detail', pk=folha.pk).url}?evento={evento.pk}")
 
-        novo_status_pago = not ad.pago
-        ad.pago = novo_status_pago
-        ad.data_pagamento = timezone.now().date() if novo_status_pago else None
-        ad.save(update_fields=['pago', 'data_pagamento'])
-
-        # Verifica se todos os adiantamentos do mês foram pagos
-        todos_ad_pagos = not Adiantamento.objects.filter(
-            data_adiantamento__month=folha.mes,
-            data_adiantamento__year=folha.ano,
-            pago=False
-        ).exists()
+        novo_status_pago = ads.filter(pago=False).exists()
+        ads.update(pago=novo_status_pago, data_pagamento=timezone.now().date() if novo_status_pago else None)
+        todos_ad_pagos = not evento.get_adiantamentos().filter(pago=False).exists()
 
         if todos_ad_pagos:
             evento.status = 'P'
@@ -518,4 +499,8 @@ def holerite_pdf(request, folha_pk, funcionario_pk):
     folha = get_object_or_404(FolhaPagamento, pk=folha_pk)
     funcionario = get_object_or_404(Funcionario, pk=funcionario_pk)
     
-    return export_holerite_pdf(folha, funcionario)
+    evento = None
+    evento_id = request.GET.get('evento')
+    if evento_id and evento_id != 'consolidado':
+        evento = get_object_or_404(folha.eventos, pk=evento_id)
+    return export_holerite_pdf(folha, funcionario, evento=evento)

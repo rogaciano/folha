@@ -132,7 +132,9 @@ class FolhaPagamento(TimeStampedModel):
     def sincronizar_pagamentos_individuais(self):
         """Sincroniza status da folha e eventos com base nos pagamentos individuais"""
         resumos = self.resumos.all()
-        todos_pagos = resumos.exists() and not resumos.filter(pago=False).exists()
+        todos_pagos = (resumos.exists() and not resumos.filter(pago=False).exists()
+                       and not Adiantamento.objects.filter(evento_pagamento__folha_pagamento=self, pago=False)
+                       .exclude(status='C').exclude(evento_pagamento__status='C').exists())
 
         if todos_pagos:
             if self.status != 'P':
@@ -140,7 +142,7 @@ class FolhaPagamento(TimeStampedModel):
                 self.save(update_fields=['status'])
 
             data_pagamento = timezone.now().date()
-            for evento in self.eventos.filter(status='F'):
+            for evento in self.eventos.filter(status='F').exclude(tipo_evento='AD'):
                 evento.status = 'P'
                 if not evento.data_pagamento:
                     evento.data_pagamento = data_pagamento
@@ -152,7 +154,7 @@ class FolhaPagamento(TimeStampedModel):
                 self.status = 'F'
                 self.save(update_fields=['status'])
 
-            for evento in self.eventos.filter(status='P'):
+            for evento in self.eventos.filter(status='P').exclude(tipo_evento='AD'):
                 evento.status = 'F'
                 evento.data_pagamento = None
                 evento.save(update_fields=['status', 'data_pagamento'])
@@ -265,8 +267,38 @@ class EventoPagamento(TimeStampedModel):
 
     def calcular_valor_total(self):
         """Recalcula o valor total do evento"""
-        self.valor_total = self.total_liquido.quantize(Decimal('0.01'))
+        if self.tipo_evento == 'AD':
+            total = self.get_adiantamentos().aggregate(total=Sum('valor'))['total'] or Decimal('0.00')
+        else:
+            total = self.total_liquido
+        self.valor_total = total.quantize(Decimal('0.01'))
         self.save(update_fields=['valor_total'])
+
+    def get_adiantamentos(self):
+        """Somente adiantamentos deste evento, inclusive os já descontados."""
+        return self.adiantamentos.exclude(status='C').select_related(
+            'funcionario', 'funcionario__funcao', 'funcionario__setor'
+        ).order_by('funcionario__nome_completo', 'funcionario_id', 'pk')
+
+    def get_resumos_adiantamento(self):
+        """Uma linha por funcionário, compartilhada pela tela e pelo PDF."""
+        from types import SimpleNamespace
+        resumos = {}
+        for ad in self.get_adiantamentos():
+            if ad.funcionario_id not in resumos:
+                resumos[ad.funcionario_id] = SimpleNamespace(
+                    funcionario=ad.funcionario, valor=Decimal('0.00'),
+                    pago=True, data_pagamento=None,
+                )
+            resumo = resumos[ad.funcionario_id]
+            resumo.valor += ad.valor
+            resumo.pago = resumo.pago and ad.pago
+            if ad.data_pagamento:
+                resumo.data_pagamento = max(resumo.data_pagamento or ad.data_pagamento, ad.data_pagamento)
+        for resumo in resumos.values():
+            if not resumo.pago:
+                resumo.data_pagamento = None
+        return list(resumos.values())
 
     def fechar_evento(self):
         """Fecha o evento de pagamento"""

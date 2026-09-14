@@ -267,3 +267,108 @@ class AdiantamentoServiceTest(TestCase):
         adiantamento2 = Adiantamento.objects.get(funcionario=self.funcionario2)
         self.assertEqual(adiantamento2.valor, Decimal('800.00'))  # 20% de 4000
 
+
+
+class RelatorioAdiantamentoTest(TestCase):
+    setUp = FolhaServiceTest.setUp
+
+    def preparar(self):
+        from django.contrib.auth import get_user_model
+        self.client.force_login(get_user_model().objects.create_user(username='relatorio'))
+        self.funcionario.salario_base = Decimal('2400.00')
+        self.funcionario.save()
+        self.antigo = Adiantamento.objects.create(
+            funcionario=self.funcionario, data_adiantamento=date(2026, 9, 15),
+            valor=Decimal('1100.00'), status='D', observacoes='Adiantamento Quinzenal 15/09',
+        )
+        self.folha = FolhaService.gerar_folha(9, 2026)
+        self.evento = FolhaService.criar_evento_adiantamento_massivo(
+            self.folha, 'Adiantamento Quinzenal 15/09', date(2026, 9, 15), percentual=Decimal('50'),
+        )
+        self.ad = self.evento.adiantamentos.get()
+
+    def test_relatorio_exclui_orfaos_e_outros_eventos(self):
+        from django.urls import reverse
+        self.preparar()
+        outro = FolhaService.criar_evento_adiantamento_massivo(
+            self.folha, 'Outro adiantamento', date(2026, 9, 15), valor=Decimal('100'),
+        )
+        resposta = self.client.get(reverse('folha:detail', args=[self.folha.pk]), {'evento': self.evento.pk})
+        self.assertEqual(resposta.status_code, 200)
+        linhas = resposta.context['resumo_evento_list']
+        self.assertEqual(len(linhas), 1)
+        self.assertEqual(linhas[0]['valor_liquido'], Decimal('1200.00'))
+        self.assertEqual(outro.get_resumos_adiantamento()[0].valor, Decimal('100.00'))
+        self.assertNotContains(resposta, 'Detalhamento Completo')
+
+    def test_consolidado_e_total_ao_fechar(self):
+        self.preparar()
+        resumo = self.folha.resumos.get()
+        self.assertEqual(resumo.total_proventos, Decimal('2400.00'))
+        self.assertEqual(resumo.total_descontos, Decimal('1200.00'))
+        self.assertEqual(resumo.valor_liquido, Decimal('1200.00'))
+        self.evento.fechar_evento()
+        self.assertEqual(self.evento.valor_total, Decimal('1200.00'))
+
+    def test_pagamento_so_altera_registros_do_evento(self):
+        from django.urls import reverse
+        self.preparar()
+        outro = Adiantamento.objects.create(
+            funcionario=self.funcionario, data_adiantamento=date(2026, 9, 15),
+            valor=Decimal('90'), status='P',
+        )
+        url = reverse('folha:evento_funcionario_toggle_pago', args=[self.evento.pk, self.funcionario.pk])
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.ad.refresh_from_db(); self.antigo.refresh_from_db(); outro.refresh_from_db(); self.evento.refresh_from_db()
+        self.assertTrue(self.ad.pago)
+        self.assertFalse(self.antigo.pago)
+        self.assertFalse(outro.pago)
+        self.assertEqual(self.evento.status, 'P')
+        self.assertFalse(self.folha.resumos.get().pago)
+        self.client.post(url)
+        self.ad.refresh_from_db(); self.evento.refresh_from_db()
+        self.assertFalse(self.ad.pago)
+        self.assertEqual(self.evento.status, 'F')
+
+    def test_migracao_recupera_apenas_vinculo_comprovado(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        from types import SimpleNamespace
+        self.preparar()
+        self.ad.evento_pagamento = None
+        self.ad.save()
+        migracao = import_module('funcionarios.migrations.0007_adiantamento_evento_pagamento')
+        migracao.vincular_adiantamentos(apps, SimpleNamespace(connection=connection))
+        self.ad.refresh_from_db(); self.antigo.refresh_from_db()
+        self.assertEqual(self.ad.evento_pagamento_id, self.evento.pk)
+        self.assertIsNone(self.antigo.evento_pagamento_id)
+
+    def test_pdf_e_recibo_usam_apenas_evento(self):
+        from folha.exports import RelatorioPagamentoExporter, HoleriteExporter
+        from reportlab.platypus import Paragraph
+        from unittest.mock import patch
+        self.preparar()
+        with patch('folha.exports.Paragraph', wraps=Paragraph) as paragraph:
+            pdf = RelatorioPagamentoExporter(self.folha, self.evento).export_pdf()
+        textos = ' '.join(str(call.args[0]) for call in paragraph.call_args_list)
+        self.assertIn('1,200.00', textos)
+        self.assertNotIn('1,100.00', textos)
+        self.assertTrue(pdf.getvalue().startswith(b'%PDF'))
+        recibo = HoleriteExporter(self.folha, self.funcionario, self.evento)
+        self.assertEqual(sum(i.valor_lancado for i in recibo.itens), Decimal('1200.00'))
+        self.assertTrue(recibo.export_pdf().getvalue().startswith(b'%PDF'))
+
+    def test_agrupa_funcionario_e_exclui_cancelados(self):
+        self.preparar()
+        Adiantamento.objects.create(
+            evento_pagamento=self.evento, funcionario=self.funcionario,
+            data_adiantamento=date(2026, 9, 15), valor=Decimal('50'), status='P',
+        )
+        Adiantamento.objects.create(
+            evento_pagamento=self.evento, funcionario=self.funcionario,
+            data_adiantamento=date(2026, 9, 15), valor=Decimal('90'), status='C',
+        )
+        linhas = self.evento.get_resumos_adiantamento()
+        self.assertEqual(len(linhas), 1)
+        self.assertEqual(linhas[0].valor, Decimal('1250.00'))

@@ -298,7 +298,7 @@
                             {% endif %}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-center">
-                            <a href="{% url 'folha:holerite_pdf' folha.pk resumo.funcionario.pk %}" 
+                            <a href="{% url 'folha:holerite_pdf' folha.pk resumo.funcionario.pk %}{% if evento_selecionado %}?evento={{ evento_selecionado.pk }}{% endif %}"
                                class="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 shadow-sm"
                                title="Baixar Holerite PDF">
                                 <i data-lucide="file-text" class="w-4 h-4 mr-1"></i>
@@ -351,7 +351,7 @@
                             {% endif %}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-center">
-                            <a href="{% url 'folha:holerite_pdf' folha.pk resumo.funcionario.pk %}" 
+                            <a href="{% url 'folha:holerite_pdf' folha.pk resumo.funcionario.pk %}{% if evento_selecionado %}?evento={{ evento_selecionado.pk }}{% endif %}"
                                class="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 shadow-sm"
                                title="Baixar Holerite PDF">
                                 <i data-lucide="file-text" class="w-4 h-4 mr-1"></i>
@@ -369,6 +369,7 @@
         </table>
     </div>
 
+    {% if not evento_selecionado or evento_selecionado.tipo_evento != "AD" %}
     <!-- Detalhamento Completo -->
     <div class="bg-white shadow rounded-lg overflow-hidden" x-data="{ expanded: {} }">
         <div class="px-6 py-5 border-b border-gray-200">
@@ -422,5 +423,6 @@
             {% endfor %}
         </div>
     </div>
+    {% endif %}
 </div>
 {% endblock %}

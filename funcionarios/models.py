@@ -296,6 +296,15 @@ class LancamentoFixo(TimeStampedModel):
 
 class Adiantamento(TimeStampedModel):
     """Adiantamentos salariais"""
+
+    evento_pagamento = models.ForeignKey(
+        'folha.EventoPagamento',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='adiantamentos',
+        verbose_name='Evento de origem',
+    )
     
     STATUS_CHOICES = [
         ('P', 'Pendente'),
