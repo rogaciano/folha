@@ -22,6 +22,9 @@
     <div class="bg-white shadow rounded-lg p-6">
         <form method="post" class="space-y-6">
             {% csrf_token %}
+            {% if contrato.historico_protegido %}
+            <p class="rounded-md bg-blue-50 p-4 text-sm text-blue-800">O salário e a data de início estão protegidos para preservar o histórico. Para uma mudança salarial, preencha a data de fim e depois cadastre um novo contrato começando no dia seguinte.</p>
+            {% endif %}
             
             <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 <!-- Tipo de Contrato -->
@@ -34,6 +37,13 @@
                         <p class="mt-1 text-sm text-red-600">{{ form.tipo_contrato.errors.0 }}</p>
                     {% endif %}
                     <p class="mt-1 text-xs text-gray-500">CLT, PJ, Estágio, etc.</p>
+                </div>
+
+                <div>
+                    <label for="{{ form.salario_mensal.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-2">Salário mensal (R$) *</label>
+                    {% render_field form.salario_mensal class="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" min="0" step="0.01" %}
+                    {% for error in form.salario_mensal.errors %}<p class="mt-1 text-sm text-red-600">{{ error }}</p>{% endfor %}
+                    <p class="mt-1 text-xs text-gray-500">Valor usado na folha durante a vigência deste contrato.</p>
                 </div>
 
                 <!-- Carga Horária -->
@@ -123,7 +133,7 @@
             <div class="ml-3">
                 <p class="text-sm text-blue-700">
                     <strong>Importante:</strong> O sistema não permitirá a criação de contratos com períodos sobrepostos para o mesmo funcionário.
-                    Se a data de fim não for preenchida, o contrato será considerado por prazo indeterminado.
+                    Se a data de fim não for preenchida, o contrato será considerado por prazo indeterminado. Mudanças no meio do mês serão calculadas proporcionalmente aos dias corridos de cada contrato. Folhas já geradas mantêm os valores registrados.
                 </p>
             </div>
         </div>

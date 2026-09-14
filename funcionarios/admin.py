@@ -7,8 +7,14 @@ from .models import Funcionario, Contrato, LancamentoFixo, Adiantamento, Ferias
 
 class ContratoInline(admin.TabularInline):
     model = Contrato
+    can_delete = False
+    readonly_fields = ['tipo_contrato', 'salario_mensal', 'data_inicio', 'data_fim', 'carga_horaria']
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
     extra = 0
-    fields = ['tipo_contrato', 'data_inicio', 'data_fim', 'carga_horaria']
+    fields = ['tipo_contrato', 'salario_mensal', 'data_inicio', 'data_fim', 'carga_horaria']
 
 
 class LancamentoFixoInline(admin.TabularInline):
@@ -19,7 +25,8 @@ class LancamentoFixoInline(admin.TabularInline):
 
 @admin.register(Funcionario)
 class FuncionarioAdmin(admin.ModelAdmin):
-    list_display = ['nome_completo', 'cpf', 'funcao', 'setor', 'superior', 'salario_base', 'status', 'participa_folha', 'data_admissao']
+    readonly_fields = ['salario_atual']
+    list_display = ['nome_completo', 'cpf', 'funcao', 'setor', 'superior', 'salario_atual', 'status', 'participa_folha', 'data_admissao']
     list_filter = ['status', 'participa_folha', 'setor', 'funcao', 'data_admissao']
     search_fields = ['nome_completo', 'cpf', 'email']
     ordering = ['nome_completo']
@@ -31,7 +38,7 @@ class FuncionarioAdmin(admin.ModelAdmin):
             'fields': ('nome_completo', 'cpf', 'foto', 'data_nascimento', 'email', 'telefone', 'endereco', 'chave_pix')
         }),
         ('Informações Profissionais', {
-            'fields': ('data_admissao', 'funcao', 'setor', 'salario_base', 'superior', 'status', 'participa_folha')
+            'fields': ('data_admissao', 'funcao', 'setor', 'salario_atual', 'superior', 'status', 'participa_folha')
         }),
         ('Observações', {
             'fields': ('observacoes',),
@@ -44,7 +51,15 @@ class FuncionarioAdmin(admin.ModelAdmin):
 
 @admin.register(Contrato)
 class ContratoAdmin(admin.ModelAdmin):
-    list_display = ['funcionario', 'tipo_contrato', 'data_inicio', 'data_fim', 'carga_horaria', 'esta_ativo']
+    def get_readonly_fields(self, request, obj=None):
+        if obj and obj.historico_protegido:
+            return ['funcionario', 'salario_mensal', 'data_inicio']
+        return []
+
+    def has_delete_permission(self, request, obj=None):
+        return bool(obj and not obj.historico_protegido and super().has_delete_permission(request, obj))
+
+    list_display = ['funcionario', 'tipo_contrato', 'salario_mensal', 'data_inicio', 'data_fim', 'carga_horaria', 'esta_ativo']
     list_filter = ['tipo_contrato', 'data_inicio']
     search_fields = ['funcionario__nome_completo', 'funcionario__cpf']
     date_hierarchy = 'data_inicio'

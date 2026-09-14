@@ -50,7 +50,7 @@
                 <tr class="hover:bg-gray-50">
                     <td class="px-6 py-4 whitespace-nowrap">
                         <div class="text-sm font-medium text-gray-900">{{ ferias.funcionario.nome_completo }}</div>
-                        <div class="text-xs text-gray-500">{{ ferias.funcionario.funcao.nome }} • Salário: R$ {{ ferias.funcionario.salario_base|floatformat:2 }}</div>
+                        <div class="text-xs text-gray-500">{{ ferias.funcionario.funcao.nome }} • Salário: R$ {{ ferias.funcionario.salario_atual|floatformat:2 }}</div>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                         {{ ferias.periodo_inicio|date:"d/m/Y" }} a {{ ferias.periodo_fim|date:"d/m/Y" }}

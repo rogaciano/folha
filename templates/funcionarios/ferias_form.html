@@ -33,7 +33,7 @@
     </div>
 
     <!-- Form -->
-    <div class="bg-white shadow rounded-lg p-6" x-data="feriasSimulador({{ funcionario.salario_base|stringformat:'.2f' }})">
+    <div class="bg-white shadow rounded-lg p-6" x-data="feriasSimulador({{ funcionario.salario_atual|stringformat:'.2f' }})">
         <form method="post" class="space-y-6">
             {% csrf_token %}
             
@@ -90,7 +90,7 @@
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-2">Salário Base Cadastrado</label>
                     <div class="px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm font-semibold text-gray-900 flex items-center justify-between">
-                        <span>R$ {{ funcionario.salario_base|floatformat:2 }}</span>
+                        <span>R$ {{ funcionario.salario_atual|floatformat:2 }}</span>
                         <span class="text-xs font-normal text-gray-500">(R$ <span x-text="formatar(valorDia)"></span> / dia)</span>
                     </div>
                 </div>

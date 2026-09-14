@@ -43,6 +43,7 @@ for funcionario in funcionarios:
     contrato = Contrato.objects.create(
         funcionario=funcionario,
         tipo_contrato=tipo_contrato,
+        salario_mensal=funcionario.salario_base,
         data_inicio=funcionario.data_admissao,
         data_fim=None,  # Sem data fim = ativo indefinidamente
         carga_horaria=44  # 44 horas semanais (padrão CLT)

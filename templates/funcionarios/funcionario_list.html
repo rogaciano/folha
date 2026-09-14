@@ -65,7 +65,7 @@
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ funcionario.cpf }}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ funcionario.funcao.nome }}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ funcionario.setor.nome }}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">R$ {{ funcionario.salario_base|floatformat:2 }}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">R$ {{ funcionario.salario_atual|floatformat:2 }}</td>
                     <td class="px-6 py-4 whitespace-nowrap">
                         {% if funcionario.status == 'A' %}
                             <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Ativo</span>

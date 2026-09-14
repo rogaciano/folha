@@ -11,7 +11,7 @@ class FuncionarioForm(forms.ModelForm):
     class Meta:
         model = Funcionario
         fields = ['nome_completo', 'cpf', 'foto', 'data_nascimento', 'email', 'telefone', 
-                 'endereco', 'chave_pix', 'data_admissao', 'funcao', 'setor', 'salario_base', 
+                 'endereco', 'chave_pix', 'data_admissao', 'funcao', 'setor',
                  'superior', 'status', 'participa_folha', 'observacoes']
         widgets = {
             'data_nascimento': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
@@ -36,7 +36,7 @@ class ContratoForm(forms.ModelForm):
     
     class Meta:
         model = Contrato
-        fields = ['tipo_contrato', 'data_inicio', 'data_fim', 
+        fields = ['tipo_contrato', 'salario_mensal', 'data_inicio', 'data_fim',
                  'carga_horaria', 'observacoes']
         widgets = {
             'data_inicio': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
@@ -48,6 +48,9 @@ class ContratoForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['data_inicio'].input_formats = ['%Y-%m-%d', '%d/%m/%Y']
         self.fields['data_fim'].input_formats = ['%Y-%m-%d', '%d/%m/%Y']
+        if self.instance.pk and self.instance.historico_protegido:
+            self.fields['salario_mensal'].disabled = True
+            self.fields['data_inicio'].disabled = True
 
 
 class LancamentoFixoForm(forms.ModelForm):

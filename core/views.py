@@ -26,10 +26,8 @@ def dashboard(request):
     total_ferias = Funcionario.objects.filter(status='F').count()
     
     # Total de salários dos funcionários ativos
-    total_salarios = Funcionario.objects.filter(status='A').aggregate(
-        total=Sum('salario_base')
-    )['total'] or 0
-    
+    total_salarios = sum(f.salario_atual for f in Funcionario.objects.filter(status='A'))
+
     # Salário médio dos funcionários ativos
     salario_medio = total_salarios / total_funcionarios if total_funcionarios > 0 else 0
     

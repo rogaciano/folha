@@ -144,7 +144,7 @@ def adiantamento_massivo(request):
                         valor = form.cleaned_data['valor_fixo']
                     else:  # Percentual
                         percentual = form.cleaned_data['percentual']
-                        valor = (funcionario.salario_base * percentual) / Decimal('100')
+                        valor = (funcionario.salario_competencia(folha.mes, folha.ano) * percentual) / Decimal('100')
                     
                     # Adiciona item na folha
                     justificativa = f'Lançamento massivo'
@@ -484,7 +484,10 @@ def contrato_delete(request, pk):
     funcionario_pk = contrato.funcionario.pk
     
     if request.method == 'POST':
-        contrato.delete()
-        messages.success(request, 'Contrato removido com sucesso!')
+        try:
+            contrato.delete()
+            messages.success(request, 'Contrato removido com sucesso!')
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
     
     return redirect('funcionarios:detail', pk=funcionario_pk)

@@ -2,7 +2,7 @@
 Services - Lógica de negócio para geração e manipulação de folhas de pagamento
 """
 from decimal import Decimal
-from datetime import date
+from datetime import date, timedelta
 from django.db import transaction
 from django.core.exceptions import ValidationError
 
@@ -38,7 +38,7 @@ class FolhaService:
                 ultimo_dia = date(ano, mes + 1, 1)
             
             contratos_ativos = Contrato.objects.filter(
-                data_inicio__lte=ultimo_dia,
+                data_inicio__lt=ultimo_dia,
                 funcionario__participa_folha=True  # Apenas funcionários que participam da folha
             ).filter(
                 models.Q(data_fim__isnull=True) | models.Q(data_fim__gte=primeiro_dia)
@@ -62,8 +62,7 @@ class FolhaService:
                 )
                 
                 # Processa cada funcionário no evento padrão
-                for contrato in contratos_ativos:
-                    funcionario = contrato.funcionario
+                for funcionario in Funcionario.objects.filter(contratos__in=contratos_ativos).distinct():
                     
                     # 1. Lança o salário base
                     FolhaService._lancar_salario_base(folha, evento, funcionario)
@@ -115,8 +114,7 @@ class FolhaService:
             
             if processar_funcionarios:
                 # Processa todos os funcionários da folha
-                for contrato in folha.contratos_ativos.all():
-                    funcionario = contrato.funcionario
+                for funcionario in Funcionario.objects.filter(contratos__in=folha.contratos_ativos.all()).distinct():
                     
                     # Lança apenas o salário base (outros lançamentos devem ser manuais)
                     FolhaService._lancar_salario_base(folha, evento, funcionario)
@@ -183,7 +181,7 @@ class FolhaService:
                 if valor:
                     valor_adiantamento = valor
                 else:
-                    valor_adiantamento = (funcionario.salario_base * percentual) / Decimal('100')
+                    valor_adiantamento = (funcionario.salario_na_data(data_evento) * percentual) / Decimal('100')
                 
                 # Arredondar para 2 casas decimais
                 valor_adiantamento = valor_adiantamento.quantize(Decimal('0.01'))
@@ -263,9 +261,8 @@ class FolhaService:
             fator = Decimal('0.50') if parcela == 1 else Decimal('0.50')
 
             total_evento = Decimal('0')
-            for contrato in folha.contratos_ativos.all():
-                funcionario = contrato.funcionario
-                valor = (funcionario.salario_base * fator).quantize(Decimal('0.01'))
+            for funcionario in Funcionario.objects.filter(contratos__in=folha.contratos_ativos.all()).distinct():
+                valor = (funcionario.salario_competencia(folha.mes, folha.ano) * fator).quantize(Decimal('0.01'))
 
                 ItemFolha.objects.create(
                     folha_pagamento=folha,
@@ -318,7 +315,7 @@ class FolhaService:
                 defaults={'nome': '1/3 Constitucional de Férias', 'tipo': 'P', 'impacto': 'F'}
             )
 
-            valor_dia = funcionario.salario_base / Decimal('30')
+            valor_dia = funcionario.salario_na_data(data_evento) / Decimal('30')
             valor_ferias = (valor_dia * Decimal(str(dias_ferias))).quantize(Decimal('0.01'))
             valor_terco = (valor_ferias / Decimal('3')).quantize(Decimal('0.01'))
 
@@ -346,104 +343,60 @@ class FolhaService:
 
     @staticmethod
     def _lancar_salario_base(folha: FolhaPagamento, evento: EventoPagamento, funcionario: Funcionario):
-        """
-        Lança a remuneração base do funcionário na folha.
-        Se o funcionário possui férias no mês da competência, calcula proporcionalmente:
-        - Saldo de Salário (dias trabalhados)
-        - Férias Gozadas (dias em gozo no mês)
-        - 1/3 Constitucional de Férias
-        """
+        """Lança salários por vigência; cada parcela mantém a base do contrato."""
         import calendar
         from funcionarios.models import Ferias
 
-        ultimo_dia_mes = calendar.monthrange(folha.ano, folha.mes)[1]
-        primeiro_dia = date(folha.ano, folha.mes, 1)
-        ultimo_dia = date(folha.ano, folha.mes, ultimo_dia_mes)
+        dias_mes = calendar.monthrange(folha.ano, folha.mes)[1]
+        inicio, fim = date(folha.ano, folha.mes, 1), date(folha.ano, folha.mes, dias_mes)
+        contratos = funcionario.contratos_no_periodo(inicio, fim)
+        if not contratos:
+            raise ValidationError(f'{funcionario.nome_completo}: nenhum contrato vigente na competência.')
+        dias_ferias = set()
+        for ferias in Ferias.objects.filter(
+            funcionario=funcionario, data_inicio_gozo__lte=fim,
+            data_fim_gozo__gte=inicio,
+        ).exclude(status='CA'):
+            dia = max(inicio, ferias.data_inicio_gozo)
+            while dia <= min(fim, ferias.data_fim_gozo):
+                dias_ferias.add(dia)
+                dia += timedelta(days=1)
 
-        # Proventos necessários
-        provento_salario, _ = ProventoDesconto.objects.get_or_create(
-            codigo_referencia='SALARIO',
-            defaults={'nome': 'Salário Base', 'tipo': 'P', 'impacto': 'F'}
+        salario, _ = ProventoDesconto.objects.get_or_create(
+            codigo_referencia='SALARIO', defaults={'nome': 'Salário Base', 'tipo': 'P', 'impacto': 'F'},
         )
-
-        # Verifica se há férias no mês (não canceladas)
-        ferias_no_mes = Ferias.objects.filter(
-            funcionario=funcionario,
-            data_inicio_gozo__lte=ultimo_dia,
-            data_fim_gozo__gte=primeiro_dia,
-        ).exclude(status='CA')
-
-        dias_ferias_mes = 0
-        if ferias_no_mes.exists():
-            for f in ferias_no_mes:
-                inicio = max(f.data_inicio_gozo, primeiro_dia)
-                fim = min(f.data_fim_gozo, ultimo_dia)
-                dias = (fim - inicio).days + 1
-                dias_ferias_mes += dias
-
-        # Se as férias cobrem o mês inteiro (30 dias ou mês completo)
-        if dias_ferias_mes >= 30 or (dias_ferias_mes >= ultimo_dia_mes and ultimo_dia_mes in [28, 29, 31]):
-            dias_ferias_mes = 30
-            dias_trabalhados = 0
-        else:
-            # Dias trabalhados reais no mês
-            dias_trabalhados = max(0, ultimo_dia_mes - dias_ferias_mes)
-
-        if dias_ferias_mes > 0:
-            valor_dia = funcionario.salario_base / Decimal('30')
-            
-            # Se trabalhou alguns dias no mês
-            if dias_trabalhados > 0:
-                valor_trabalhado = (valor_dia * Decimal(str(dias_trabalhados))).quantize(Decimal('0.01'))
+        for contrato in contratos:
+            primeiro = max(inicio, contrato.data_inicio)
+            ultimo = min(fim, contrato.data_fim or fim)
+            dias = (ultimo - primeiro).days + 1
+            ferias_contrato = sum(primeiro <= dia <= ultimo for dia in dias_ferias)
+            trabalhados = dias - ferias_contrato
+            # Mantém a base de 30 dias usada nas férias; meses sem férias
+            # são rateados pelos dias corridos da competência.
+            divisor = Decimal('30') if dias_ferias else Decimal(dias_mes)
+            if trabalhados and len(dias_ferias) < 30:
+                valor = (contrato.salario_mensal * Decimal(trabalhados) / divisor).quantize(Decimal('0.01'))
                 ItemFolha.objects.create(
-                    folha_pagamento=folha,
-                    evento_pagamento=evento,
-                    funcionario=funcionario,
-                    provento_desconto=provento_salario,
-                    valor_lancado=valor_trabalhado,
-                    justificativa=f'Saldo de Salário ({dias_trabalhados} dias trabalhados)'
+                    folha_pagamento=folha, evento_pagamento=evento, funcionario=funcionario,
+                    provento_desconto=salario, valor_lancado=valor, base_calculo=contrato.salario_mensal,
+                    justificativa=f'Contrato #{contrato.pk}: {primeiro:%d/%m/%Y} a {ultimo:%d/%m/%Y}; {trabalhados} dias trabalhados; base mensal R$ {contrato.salario_mensal}',
                 )
+            if ferias_contrato:
+                provento_ferias, _ = ProventoDesconto.objects.get_or_create(
+                    codigo_referencia='FERIAS', defaults={'nome': 'Férias Gozadas', 'tipo': 'P', 'impacto': 'F'},
+                )
+                terco, _ = ProventoDesconto.objects.get_or_create(
+                    codigo_referencia='TERCO_FERIAS', defaults={'nome': '1/3 Constitucional de Férias', 'tipo': 'P', 'impacto': 'F'},
+                )
+                divisor_ferias = Decimal(len(dias_ferias)) if len(dias_ferias) >= min(30, dias_mes) else Decimal('30')
+                valor = (contrato.salario_mensal * Decimal(ferias_contrato) / divisor_ferias).quantize(Decimal('0.01'))
+                for provento, montante in [(provento_ferias, valor), (terco, (valor / Decimal('3')).quantize(Decimal('0.01')))]:
+                    ItemFolha.objects.create(
+                        folha_pagamento=folha, evento_pagamento=evento, funcionario=funcionario,
+                        provento_desconto=provento, valor_lancado=montante, base_calculo=contrato.salario_mensal,
+                        justificativa=f'Contrato #{contrato.pk}: férias na competência ({ferias_contrato} dias)',
+                    )
 
-            # Provento Férias Gozadas no mês
-            provento_ferias, _ = ProventoDesconto.objects.get_or_create(
-                codigo_referencia='FERIAS',
-                defaults={'nome': 'Férias Gozadas', 'tipo': 'P', 'impacto': 'F'}
-            )
-            valor_ferias = (valor_dia * Decimal(str(dias_ferias_mes))).quantize(Decimal('0.01'))
-            ItemFolha.objects.create(
-                folha_pagamento=folha,
-                evento_pagamento=evento,
-                funcionario=funcionario,
-                provento_desconto=provento_ferias,
-                valor_lancado=valor_ferias,
-                justificativa=f'Férias no mês ({dias_ferias_mes} dias)'
-            )
-
-            # Provento 1/3 Constitucional de Férias
-            provento_terco, _ = ProventoDesconto.objects.get_or_create(
-                codigo_referencia='TERCO_FERIAS',
-                defaults={'nome': '1/3 Constitucional de Férias', 'tipo': 'P', 'impacto': 'F'}
-            )
-            valor_terco = (valor_ferias / Decimal('3')).quantize(Decimal('0.01'))
-            ItemFolha.objects.create(
-                folha_pagamento=folha,
-                evento_pagamento=evento,
-                funcionario=funcionario,
-                provento_desconto=provento_terco,
-                valor_lancado=valor_terco,
-                justificativa=f'1/3 Constitucional de Férias ({dias_ferias_mes} dias)'
-            )
-        else:
-            # Mês trabalhado normal (30 dias)
-            ItemFolha.objects.create(
-                folha_pagamento=folha,
-                evento_pagamento=evento,
-                funcionario=funcionario,
-                provento_desconto=provento_salario,
-                valor_lancado=funcionario.salario_base,
-                justificativa='Salário base mensal'
-            )
-    
     @staticmethod
     def _lancar_lancamentos_fixos_gerais(folha: FolhaPagamento, evento: EventoPagamento,
                                          funcionario: Funcionario, data_inicio: date, data_fim: date):
@@ -465,7 +418,7 @@ class FolhaService:
                 valor = lancamento.valor or Decimal('0')
                 base = None
             else:  # Percentual
-                base = funcionario.salario_base
+                base = funcionario.salario_competencia(folha.mes, folha.ano)
                 percentual = lancamento.percentual or Decimal('0')
                 valor = (base * percentual) / Decimal('100')
             
@@ -504,7 +457,7 @@ class FolhaService:
                 valor = lancamento.valor or Decimal('0')
                 base = None
             else:  # Percentual
-                base = funcionario.salario_base
+                base = funcionario.salario_competencia(folha.mes, folha.ano)
                 percentual = lancamento.percentual or Decimal('0')
                 valor = (base * percentual) / Decimal('100')
             
@@ -709,7 +662,7 @@ class AdiantamentoService:
                 if valor:
                     valor_adiantamento = valor
                 else:
-                    valor_adiantamento = (funcionario.salario_base * percentual) / Decimal('100')
+                    valor_adiantamento = (funcionario.salario_na_data(data_adiantamento) * percentual) / Decimal('100')
                 
                 Adiantamento.objects.create(
                     funcionario=funcionario,

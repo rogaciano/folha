@@ -94,11 +94,9 @@
                         {% endif %}
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Salário Base *</label>
-                        {% render_field form.salario_base class="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" %}
-                        {% if form.salario_base.errors %}
-                            <p class="mt-1 text-sm text-red-600">{{ form.salario_base.errors.0 }}</p>
-                        {% endif %}
+                        <p class="text-sm font-medium text-gray-700">Salário mensal</p>
+                        {% if funcionario %}<p class="mt-1 font-semibold">R$ {{ funcionario.salario_atual|floatformat:2 }}</p>{% endif %}
+                        <p class="mt-1 text-sm text-gray-500">Definido na aba Contratos. Para alterar o salário, encerre o contrato atual e cadastre o novo valor com sua data de início.</p>
                     </div>
                     <div class="col-span-2">
                         <label class="block text-sm font-medium text-gray-700 mb-2">

@@ -7,6 +7,8 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from validate_docbr import CPF
 from datetime import date, timedelta
+from decimal import Decimal
+import calendar
 from dateutil.relativedelta import relativedelta
 
 from core.models import TimeStampedModel, Setor, Funcao, TipoContrato, ProventoDesconto
@@ -48,7 +50,10 @@ class Funcionario(TimeStampedModel):
         'Salário Base',
         max_digits=10,
         decimal_places=2,
-        validators=[MinValueValidator(0)]
+        validators=[MinValueValidator(0)],
+        default=Decimal('0.00'),
+        editable=False,
+        help_text='Valor legado. O salário é definido pelos contratos.'
     )
     status = models.CharField('Status', max_length=1, choices=STATUS_CHOICES, default='A')
     participa_folha = models.BooleanField(
@@ -104,6 +109,37 @@ class Funcionario(TimeStampedModel):
             data_fim__gte=timezone.now().date()
         ).first()
 
+    def contratos_no_periodo(self, inicio, fim):
+        contratos = list(self.contratos.filter(data_inicio__lte=fim).filter(
+            models.Q(data_fim__isnull=True) | models.Q(data_fim__gte=inicio)
+        ).order_by('data_inicio', 'pk'))
+        for anterior, atual in zip(contratos, contratos[1:]):
+            if anterior.data_fim is None or anterior.data_fim >= atual.data_inicio:
+                raise ValidationError(f'{self.nome_completo}: existem contratos sobrepostos no período. Revise as datas dos contratos.')
+        return contratos
+
+    def salario_na_data(self, referencia):
+        contratos = self.contratos_no_periodo(referencia, referencia)
+        if not contratos:
+            raise ValidationError(f'{self.nome_completo}: cadastre um contrato vigente em {referencia:%d/%m/%Y} com salário mensal.')
+        return contratos[0].salario_mensal
+
+    @property
+    def salario_atual(self):
+        contrato = self.contrato_ativo
+        return contrato.salario_mensal if contrato else Decimal('0.00')
+
+    def salario_competencia(self, mes, ano):
+        dias_mes = calendar.monthrange(ano, mes)[1]
+        inicio, fim = date(ano, mes, 1), date(ano, mes, dias_mes)
+        contratos = self.contratos_no_periodo(inicio, fim)
+        if not contratos:
+            raise ValidationError(f'{self.nome_completo}: nenhum contrato vigente em {mes:02d}/{ano}.')
+        total = sum(((c.salario_mensal * Decimal(
+            (min(c.data_fim or fim, fim) - max(c.data_inicio, inicio)).days + 1
+        ) / Decimal(dias_mes)).quantize(Decimal('0.01')) for c in contratos), Decimal('0.00'))
+        return total.quantize(Decimal('0.01'))
+
     @property
     def tempo_empresa(self):
         """Calcula o tempo de empresa em anos, meses e dias"""
@@ -147,6 +183,11 @@ class Funcionario(TimeStampedModel):
 
 class Contrato(TimeStampedModel):
     """Contratos de trabalho dos funcionários"""
+    salario_mensal = models.DecimalField(
+        'Salário mensal (R$)', max_digits=10, decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+        help_text='Valor mensal válido durante a vigência deste contrato.',
+    )
     funcionario = models.ForeignKey(
         Funcionario,
         on_delete=models.CASCADE,
@@ -180,6 +221,14 @@ class Contrato(TimeStampedModel):
 
     def clean(self):
         """Valida que não existe outro contrato ativo no mesmo período"""
+        if not self.data_inicio:
+            return
+        if self.pk:
+            anterior = Contrato.objects.get(pk=self.pk)
+            if anterior.historico_protegido:
+                for campo in ('salario_mensal', 'data_inicio', 'funcionario_id'):
+                    if getattr(anterior, campo) != getattr(self, campo):
+                        raise ValidationError('O salário, o funcionário e a data de início de um contrato já iniciado não podem ser alterados. Encerre sua vigência e cadastre um novo contrato.')
         if self.data_fim and self.data_fim < self.data_inicio:
             raise ValidationError('Data de fim não pode ser anterior à data de início')
         
@@ -192,24 +241,25 @@ class Contrato(TimeStampedModel):
             funcionario=self.funcionario
         ).exclude(pk=self.pk)
         
-        for contrato in contratos_sobrepostos:
-            # Contrato sem data fim (ativo indefinidamente)
-            if not contrato.data_fim:
-                if not self.data_fim or self.data_fim >= contrato.data_inicio:
-                    if self.data_inicio <= contrato.data_inicio or not self.data_fim:
-                        raise ValidationError(
-                            'Já existe um contrato ativo para este funcionário neste período'
-                        )
-            # Verifica sobreposição de datas
-            elif (self.data_inicio <= contrato.data_fim and 
-                  (not self.data_fim or self.data_fim >= contrato.data_inicio)):
-                raise ValidationError(
-                    'Já existe um contrato ativo para este funcionário neste período'
-                )
+        if self.data_fim:
+            contratos_sobrepostos = contratos_sobrepostos.filter(data_inicio__lte=self.data_fim)
+        if contratos_sobrepostos.filter(
+            models.Q(data_fim__isnull=True) | models.Q(data_fim__gte=self.data_inicio)
+        ).exists():
+            raise ValidationError('Já existe um contrato ativo para este funcionário neste período. Encerre o contrato anterior antes de iniciar outro.')
 
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
+
+    @property
+    def historico_protegido(self):
+        return bool(self.pk and (self.data_inicio <= timezone.localdate() or self.folhas.exists()))
+
+    def delete(self, *args, **kwargs):
+        if self.historico_protegido:
+            raise ValidationError('Contratos já iniciados ou utilizados em folhas devem ser preservados. Informe a data de fim para encerrar a vigência.')
+        return super().delete(*args, **kwargs)
 
     @property
     def esta_ativo(self):
@@ -385,9 +435,9 @@ class Ferias(TimeStampedModel):
     def valor_dia(self):
         """Valor da diária de salário"""
         from decimal import Decimal
-        if not self.funcionario_id or not self.funcionario.salario_base:
+        if not self.funcionario_id or not self.data_inicio_gozo:
             return Decimal('0.00')
-        return (self.funcionario.salario_base / Decimal('30')).quantize(Decimal('0.01'))
+        return (self.funcionario.salario_na_data(self.data_inicio_gozo) / Decimal('30')).quantize(Decimal('0.01'))
 
     @property
     def valor_ferias(self):

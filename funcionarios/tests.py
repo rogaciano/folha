@@ -76,6 +76,7 @@ class ContratoModelTest(TestCase):
         contrato = Contrato.objects.create(
             funcionario=self.funcionario,
             tipo_contrato=self.tipo_contrato,
+            salario_mensal=Decimal('5000.00'),
             data_inicio=date(2023, 1, 1),
             carga_horaria=40
         )
@@ -87,6 +88,7 @@ class ContratoModelTest(TestCase):
         contrato = Contrato(
             funcionario=self.funcionario,
             tipo_contrato=self.tipo_contrato,
+            salario_mensal=Decimal('5000.00'),
             data_inicio=date(2023, 1, 1),
             data_fim=date(2022, 12, 31),
             carga_horaria=40
@@ -222,3 +224,126 @@ class FeriasModelTest(TestCase):
         self.funcionario.refresh_from_db()
         self.assertEqual(self.funcionario.status, 'A')
 
+
+
+class HistoricoSalarialTest(TestCase):
+    setUp = ContratoModelTest.setUp
+
+    def criar_contrato(self, **kwargs):
+        dados = dict(funcionario=self.funcionario, tipo_contrato=self.tipo_contrato,
+                     data_inicio=date(2023, 1, 1), carga_horaria=40, salario_mensal=Decimal('5000'))
+        dados.update(kwargs)
+        return Contrato.objects.create(**dados)
+
+    def test_salario_atual_vem_do_contrato(self):
+        self.criar_contrato(salario_mensal=Decimal('7000'))
+        self.assertEqual(self.funcionario.salario_atual, Decimal('7000'))
+        self.assertEqual(self.funcionario.salario_base, Decimal('5000'))
+
+    def test_sem_contrato_exige_cadastro_para_calculo(self):
+        self.assertEqual(self.funcionario.salario_atual, Decimal('0'))
+        with self.assertRaises(ValidationError):
+            self.funcionario.salario_na_data(date.today())
+
+    def test_salario_e_inicio_protegidos(self):
+        contrato = self.criar_contrato()
+        contrato.salario_mensal = Decimal('8000')
+        with self.assertRaises(ValidationError):
+            contrato.save()
+        contrato.refresh_from_db()
+        contrato.data_inicio = date(2022, 1, 1)
+        with self.assertRaises(ValidationError):
+            contrato.save()
+        contrato.refresh_from_db()
+        self.assertEqual(contrato.salario_mensal, Decimal('5000'))
+
+    def test_encerramento_e_novo_valor_preservam_anterior(self):
+        contrato = self.criar_contrato()
+        contrato.data_fim = date(2024, 8, 31)
+        contrato.save()
+        self.criar_contrato(data_inicio=date(2024, 9, 1), salario_mensal=Decimal('7000'))
+        self.assertEqual(self.funcionario.salario_na_data(date(2024, 8, 15)), Decimal('5000'))
+        self.assertEqual(self.funcionario.salario_na_data(date(2024, 9, 15)), Decimal('7000'))
+        with self.assertRaises(ValidationError):
+            contrato.delete()
+
+    def test_sobreposicao_com_contrato_indeterminado(self):
+        self.criar_contrato()
+        with self.assertRaises(ValidationError):
+            self.criar_contrato(data_inicio=date(2024, 1, 1), data_fim=date(2024, 1, 31))
+
+    def test_formularios_e_tela(self):
+        from funcionarios.forms import FuncionarioForm, ContratoForm
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        contrato = self.criar_contrato(salario_mensal=Decimal('7000'))
+        self.assertNotIn('salario_base', FuncionarioForm().fields)
+        form = ContratoForm(instance=contrato, data={
+            'tipo_contrato': self.tipo_contrato.pk, 'salario_mensal': '99999',
+            'data_inicio': '2020-01-01', 'data_fim': '', 'carga_horaria': 40,
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        contrato.refresh_from_db()
+        self.assertEqual(contrato.salario_mensal, Decimal('7000'))
+        self.assertEqual(contrato.data_inicio, date(2023, 1, 1))
+        self.client.force_login(get_user_model().objects.create_user(username='contratos'))
+        response = self.client.get(reverse('funcionarios:detail', args=[self.funcionario.pk]))
+        self.assertContains(response, 'Salário mensal')
+        self.assertContains(response, '7.000,00')
+        self.assertNotContains(response, reverse('funcionarios:contrato_delete', args=[contrato.pk]))
+        response = self.client.get(reverse('funcionarios:contrato_update', args=[contrato.pk]))
+        self.assertContains(response, 'name="salario_mensal"')
+        self.assertEqual(self.client.post(reverse('funcionarios:contrato_delete', args=[contrato.pk])).status_code, 302)
+        self.assertTrue(Contrato.objects.filter(pk=contrato.pk).exists())
+
+    def test_novo_contrato_exige_valor_nao_negativo(self):
+        from funcionarios.forms import ContratoForm
+        for valor in ('', '-1'):
+            form = ContratoForm(data={'tipo_contrato': self.tipo_contrato.pk,
+                                      'salario_mensal': valor, 'data_inicio': '2023-01-01', 'carga_horaria': 40})
+            self.assertFalse(form.is_valid())
+            self.assertIn('salario_mensal', form.errors)
+
+    def test_migracao_importa_valor_e_preserva_observacoes(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        from types import SimpleNamespace
+        contrato = self.criar_contrato(salario_mensal=Decimal('999'), observacoes='Contrato original')
+        migracao = import_module('funcionarios.migrations.0008_contrato_salario_mensal')
+        migracao.importar_salarios(apps, SimpleNamespace(connection=connection))
+        contrato.refresh_from_db()
+        self.assertEqual(contrato.salario_mensal, Decimal('5000'))
+        self.assertIn('Contrato original', contrato.observacoes)
+        self.assertIn('importado', contrato.observacoes)
+
+
+    def test_salario_zero_legado_permite_encerramento(self):
+        contrato = self.criar_contrato(salario_mensal=Decimal('0'))
+        contrato.data_fim = date(2024, 8, 31)
+        contrato.save()
+        self.assertEqual(contrato.salario_mensal, Decimal('0'))
+
+    def test_contrato_futuro_nao_muda_salario_atual(self):
+        hoje = date.today()
+        self.criar_contrato(data_fim=hoje)
+        futuro = self.criar_contrato(data_inicio=hoje + timedelta(days=1), salario_mensal=Decimal('8000'))
+        self.assertEqual(self.funcionario.salario_atual, Decimal('5000'))
+        self.assertEqual(self.funcionario.salario_na_data(hoje + timedelta(days=1)), Decimal('8000'))
+        futuro.salario_mensal = Decimal('8500')
+        futuro.save()
+        self.assertEqual(self.funcionario.salario_na_data(hoje + timedelta(days=1)), Decimal('8500'))
+
+    def test_cadastro_de_funcionario_nao_exige_salario(self):
+        from funcionarios.forms import FuncionarioForm
+        form = FuncionarioForm(data={
+            'nome_completo': 'Novo funcionario', 'cpf': CPF().generate(),
+            'data_admissao': '2024-01-01', 'funcao': self.funcionario.funcao_id,
+            'setor': self.funcionario.setor_id, 'status': 'A', 'participa_folha': True,
+            'salario_base': '999999',
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        funcionario = form.save()
+        self.assertEqual(funcionario.salario_base, Decimal('0'))
+        self.assertEqual(funcionario.salario_atual, Decimal('0'))

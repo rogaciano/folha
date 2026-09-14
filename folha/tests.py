@@ -76,12 +76,13 @@ class FolhaServiceTest(TestCase):
             data_admissao=date(2023, 1, 1),
             funcao=self.funcao,
             setor=self.setor,
-            salario_base=Decimal('6000.00')
+            salario_base=getattr(self, 'salario_teste', Decimal('6000.00'))
         )
         
         self.contrato = Contrato.objects.create(
             funcionario=self.funcionario,
             tipo_contrato=self.tipo_contrato,
+            salario_mensal=getattr(self, 'salario_teste', Decimal('6000.00')),
             data_inicio=date(2023, 1, 1),
             carga_horaria=40
         )
@@ -237,6 +238,13 @@ class AdiantamentoServiceTest(TestCase):
             salario_base=Decimal('4000.00')
         )
 
+        tipo = TipoContrato.objects.create(nome='CLT')
+        for funcionario in (self.funcionario1, self.funcionario2):
+            Contrato.objects.create(
+                funcionario=funcionario, tipo_contrato=tipo, data_inicio=date(2023, 1, 1),
+                carga_horaria=40, salario_mensal=funcionario.salario_base,
+            )
+
     def test_adiantamento_massivo_valor_fixo(self):
         """Testa lançamento de adiantamento massivo com valor fixo"""
         count = AdiantamentoService.lancar_adiantamento_massivo(
@@ -270,6 +278,7 @@ class AdiantamentoServiceTest(TestCase):
 
 
 class RelatorioAdiantamentoTest(TestCase):
+    salario_teste = Decimal('2400.00')
     setUp = FolhaServiceTest.setUp
 
     def preparar(self):
@@ -372,3 +381,65 @@ class RelatorioAdiantamentoTest(TestCase):
         linhas = self.evento.get_resumos_adiantamento()
         self.assertEqual(len(linhas), 1)
         self.assertEqual(linhas[0].valor, Decimal('1250.00'))
+
+
+class SalarioPorContratoTest(TestCase):
+    setUp = FolhaServiceTest.setUp
+
+    def trocar_contrato(self, inicio=date(2024, 9, 16), salario=Decimal('9000.00')):
+        from datetime import timedelta
+        self.contrato.data_fim = inicio - timedelta(days=1)
+        self.contrato.save()
+        return Contrato.objects.create(
+            funcionario=self.funcionario, tipo_contrato=self.tipo_contrato,
+            data_inicio=inicio, carga_horaria=40, salario_mensal=salario,
+        )
+
+    def test_rateio_setembro_e_lancamentos_sem_duplicacao(self):
+        self.trocar_contrato()
+        bonus = ProventoDesconto.objects.create(nome='Bonus', codigo_referencia='BON', tipo='P', impacto='P')
+        LancamentoFixo.objects.create(funcionario=self.funcionario, provento_desconto=bonus,
+                                      percentual=Decimal('10'), data_inicio=date(2023, 1, 1))
+        folha = FolhaService.gerar_folha(9, 2024)
+        salarios = folha.itens.filter(provento_desconto__codigo_referencia='SALARIO').order_by('pk')
+        self.assertEqual(list(salarios.values_list('valor_lancado', flat=True)), [Decimal('3000'), Decimal('4500')])
+        self.assertEqual(list(salarios.values_list('base_calculo', flat=True)), [Decimal('6000'), Decimal('9000')])
+        self.assertEqual(folha.itens.get(provento_desconto=bonus).valor_lancado, Decimal('750'))
+        self.assertEqual(folha.resumos.count(), 1)
+        self.assertEqual(folha.total_proventos, Decimal('8250'))
+
+    def test_competencias_passadas_e_futuras(self):
+        self.trocar_contrato(date(2024, 10, 1))
+        setembro = FolhaService.gerar_folha(9, 2024)
+        outubro = FolhaService.gerar_folha(10, 2024)
+        self.assertEqual(setembro.total_proventos, Decimal('6000'))
+        self.assertEqual(setembro.contratos_ativos.count(), 1)
+        self.assertEqual(outubro.total_proventos, Decimal('9000'))
+        self.assertEqual(outubro.contratos_ativos.count(), 1)
+
+    def test_adiantamento_usa_salario_na_data_do_evento(self):
+        self.trocar_contrato()
+        folha = FolhaService.gerar_folha(9, 2024)
+        primeiro = FolhaService.criar_evento_adiantamento_massivo(
+            folha, 'Antes do reajuste', date(2024, 9, 10), percentual=Decimal('50'))
+        segundo = FolhaService.criar_evento_adiantamento_massivo(
+            folha, 'Depois do reajuste', date(2024, 9, 20), percentual=Decimal('50'))
+        self.assertEqual(primeiro.valor_total, Decimal('3000'))
+        self.assertEqual(segundo.valor_total, Decimal('4500'))
+
+    def test_mes_de_31_dias_tem_base_consistente_com_itens(self):
+        self.trocar_contrato(date(2024, 7, 16), Decimal('8500'))
+        folha = FolhaService.gerar_folha(7, 2024)
+        self.assertEqual(folha.total_proventos, self.funcionario.salario_competencia(7, 2024))
+        self.assertEqual(folha.total_proventos, Decimal('7290.33'))
+
+    def test_fevereiro_bissexto_paga_salario_integral(self):
+        folha = FolhaService.gerar_folha(2, 2024)
+        self.assertEqual(folha.total_proventos, Decimal('6000'))
+
+    def test_reajuste_nao_altera_folha_gerada(self):
+        folha = FolhaService.gerar_folha(9, 2024)
+        itens = list(folha.itens.values('pk', 'valor_lancado', 'base_calculo'))
+        self.trocar_contrato()
+        self.assertEqual(list(folha.itens.values('pk', 'valor_lancado', 'base_calculo')), itens)
+        self.assertEqual(folha.resumos.get().valor_liquido, Decimal('6000'))
