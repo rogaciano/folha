@@ -241,7 +241,13 @@
                             <div class="text-sm text-gray-500">{{ lancamento.provento_desconto.get_tipo_display }}</div>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            {% if lancamento.valor_fixo %}R$ {{ lancamento.valor_fixo|floatformat:2 }}{% else %}{{ lancamento.percentual }}%{% endif %}
+                            {% if lancamento.valor is not None %}
+                                R$ {{ lancamento.valor|floatformat:2 }}
+                            {% elif lancamento.percentual is not None %}
+                                {{ lancamento.percentual|floatformat:2 }}%
+                            {% else %}
+                                <span class="text-gray-500">Não informado</span>
+                            {% endif %}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ lancamento.data_inicio|date:"d/m/Y" }}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ lancamento.data_fim|date:"d/m/Y"|default:"Permanente" }}</td>
