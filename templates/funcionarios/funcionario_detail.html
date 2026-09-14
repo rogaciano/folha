@@ -272,6 +272,12 @@
 
     <!-- Tab Content: Adiantamentos -->
     <div x-show="tab === 'adiantamentos'" class="bg-white shadow rounded-lg overflow-hidden">
+        {% if adiantamentos_sem_vinculo %}
+        <div class="px-6 py-3 border-b border-gray-200 text-sm text-gray-600">
+            {{ adiantamentos_sem_vinculo }} registro(s) antigo(s) sem vínculo com evento ou desconto em folha foram separados desta lista.
+            <a href="{% url 'funcionarios:adiantamento_list' %}?funcionario={{ funcionario.pk }}&amp;registros=sem_vinculo" class="text-blue-600 hover:text-blue-800">Consultar registros sem vínculo</a>
+        </div>
+        {% endif %}
         <table class="min-w-full divide-y divide-gray-200">
             <thead class="bg-gray-50">
                 <tr>

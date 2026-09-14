@@ -16,6 +16,17 @@
     <!-- Filters -->
     <div class="bg-white shadow rounded-lg p-6">
         <form method="get" class="space-y-4">
+            {% if funcionario_filter %}<input type="hidden" name="funcionario" value="{{ funcionario_filter }}">{% endif %}
+            <div>
+                <label for="registros" class="block text-sm font-medium text-gray-700 mb-2">Registros</label>
+                <select id="registros" name="registros" class="rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <option value="" {% if not registros_filter %}selected{% endif %}>Adiantamentos</option>
+                    <option value="sem_vinculo" {% if registros_filter == 'sem_vinculo' %}selected{% endif %}>Antigos sem vínculo</option>
+                </select>
+                {% if registros_filter == 'sem_vinculo' %}
+                <p class="mt-2 text-sm text-gray-600">Registros preservados para consulta, sem evento de origem nem desconto associado a uma folha. O status antigo de desconto não comprova um lançamento na folha atual.</p>
+                {% endif %}
+            </div>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-4">
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-2">Status</label>
@@ -62,7 +73,7 @@
             </div>
             
             <!-- Filtros Ativos -->
-            {% if status_filter or mes_filter or ano_filter %}
+            {% if status_filter or mes_filter or ano_filter or registros_filter or funcionario_filter %}
             <div class="flex items-center gap-2 pt-2">
                 <span class="text-sm text-gray-500">Filtros ativos:</span>
                 {% if status_filter %}
@@ -114,7 +125,9 @@
                         R$ {{ adiantamento.valor|floatformat:2 }}
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap">
-                        {% if adiantamento.status == 'P' %}
+                        {% if registros_filter == 'sem_vinculo' %}
+                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800">Sem vínculo</span>
+                        {% elif adiantamento.status == 'P' %}
                             <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-yellow-100 text-yellow-800">Pendente</span>
                         {% elif adiantamento.status == 'D' %}
                             <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Descontado</span>

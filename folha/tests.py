@@ -443,3 +443,61 @@ class SalarioPorContratoTest(TestCase):
         self.trocar_contrato()
         self.assertEqual(list(folha.itens.values('pk', 'valor_lancado', 'base_calculo')), itens)
         self.assertEqual(folha.resumos.get().valor_liquido, Decimal('6000'))
+
+
+class ConsultaAdiantamentosFuncionarioTest(TestCase):
+    setUp = FolhaServiceTest.setUp
+    preparar = RelatorioAdiantamentoTest.preparar
+    salario_teste = Decimal('2400.00')
+
+    def test_aba_funcionario_separa_fantasmas(self):
+        from django.urls import reverse
+        self.preparar()
+        duplicado = Adiantamento.objects.create(
+            funcionario=self.funcionario, data_adiantamento=date(2026, 9, 15),
+            valor=Decimal('1200'), status='D',
+        )
+        resposta = self.client.get(reverse('funcionarios:detail', args=[self.funcionario.pk]))
+        self.assertEqual([ad.pk for ad in resposta.context['adiantamentos']], [self.ad.pk])
+        self.assertEqual(resposta.context['adiantamentos_sem_vinculo'], 2)
+        self.assertNotContains(resposta, '1.100,00')
+        self.assertContains(resposta, 'Consultar registros sem vínculo')
+        self.assertTrue(Adiantamento.objects.filter(pk=duplicado.pk).exists())
+        self.assertTrue(Adiantamento.objects.filter(pk=self.antigo.pk, status='D').exists())
+
+    def test_lista_geral_e_consulta_dos_antigos(self):
+        from django.urls import reverse
+        self.preparar()
+        url = reverse('funcionarios:adiantamento_list')
+        resposta = self.client.get(url, {'mes': '9', 'ano': '2026', 'status': 'D'})
+        self.assertEqual([ad.pk for ad in resposta.context['adiantamentos']], [self.ad.pk])
+        resposta = self.client.get(url, {'registros': 'sem_vinculo', 'funcionario': self.funcionario.pk, 'mes': '9', 'ano': '2026'})
+        self.assertEqual([ad.pk for ad in resposta.context['adiantamentos']], [self.antigo.pk])
+        self.assertContains(resposta, 'Sem vínculo')
+        self.assertContains(resposta, '1.100,00')
+
+    def test_preserva_manuais_pendentes_e_descontos_vinculados(self):
+        self.preparar()
+        manual = Adiantamento.objects.create(funcionario=self.funcionario,
+            data_adiantamento=date(2026, 8, 15), valor=Decimal('700'), status='P')
+        cancelado = Adiantamento.objects.create(funcionario=self.funcionario,
+            data_adiantamento=date(2026, 8, 15), valor=Decimal('500'), status='C')
+        # Desconto válido anterior à vinculação direta ao evento.
+        self.ad.evento_pagamento = None
+        self.ad.save()
+        ids = set(Adiantamento.objects.para_exibicao().values_list('pk', flat=True))
+        self.assertEqual(ids, {manual.pk, cancelado.pk, self.ad.pk})
+
+    def test_evento_sem_desconto_ainda_e_valido(self):
+        self.preparar()
+        ItemFolha.objects.filter(adiantamento_origem=self.ad).delete()
+        self.assertTrue(Adiantamento.objects.para_exibicao().filter(pk=self.ad.pk).exists())
+
+    def test_fantasmas_nao_ocupam_limite_de_dez_registros(self):
+        from django.urls import reverse
+        self.preparar()
+        for _ in range(12):
+            Adiantamento.objects.create(funcionario=self.funcionario,
+                data_adiantamento=date(2026, 10, 15), valor=Decimal('100'), status='D')
+        resposta = self.client.get(reverse('funcionarios:detail', args=[self.funcionario.pk]))
+        self.assertEqual([ad.pk for ad in resposta.context['adiantamentos']], [self.ad.pk])

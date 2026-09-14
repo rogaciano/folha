@@ -344,8 +344,22 @@ class LancamentoFixo(TimeStampedModel):
         return self.data_inicio <= hoje
 
 
+class AdiantamentoQuerySet(models.QuerySet):
+    def sem_vinculo(self):
+        """Descontados antigos sem evento de origem nem desconto em folha."""
+        return self.filter(
+            status='D', evento_pagamento__isnull=True, itens_desconto__isnull=True,
+        )
+
+    def para_exibicao(self):
+        """Preserva lançamentos manuais e pendentes; separa órfãos antigos."""
+        return self.exclude(pk__in=self.sem_vinculo().values('pk'))
+
+
 class Adiantamento(TimeStampedModel):
     """Adiantamentos salariais"""
+
+    objects = AdiantamentoQuerySet.as_manager()
 
     evento_pagamento = models.ForeignKey(
         'folha.EventoPagamento',

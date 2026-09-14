@@ -52,7 +52,7 @@ def funcionario_detail(request, pk):
     # Busca dados relacionados
     contratos = funcionario.contratos.all().order_by('-data_inicio')
     lancamentos_fixos = funcionario.lancamentos_fixos.all().order_by('-data_inicio')
-    adiantamentos = funcionario.adiantamentos.all().order_by('-data_adiantamento')[:10]
+    adiantamentos = funcionario.adiantamentos.para_exibicao().order_by('-data_adiantamento', '-pk')[:10]
     ferias = funcionario.ferias.all().order_by('-data_inicio_gozo')[:10]
     
     context = {
@@ -60,6 +60,7 @@ def funcionario_detail(request, pk):
         'contratos': contratos,
         'lancamentos_fixos': lancamentos_fixos,
         'adiantamentos': adiantamentos,
+        'adiantamentos_sem_vinculo': funcionario.adiantamentos.sem_vinculo().count(),
         'ferias': ferias,
     }
     return render(request, 'funcionarios/funcionario_detail.html', context)
@@ -183,8 +184,20 @@ def adiantamento_list(request):
     status_filter = request.GET.get('status', '')
     mes_filter = request.GET.get('mes', '')
     ano_filter = request.GET.get('ano', '')
+    registros_filter = request.GET.get('registros', '')
+    funcionario_filter = request.GET.get('funcionario', '')
     
     adiantamentos = Adiantamento.objects.select_related('funcionario')
+
+    if registros_filter == 'sem_vinculo':
+        adiantamentos = adiantamentos.sem_vinculo()
+    else:
+        registros_filter = ''
+        adiantamentos = adiantamentos.para_exibicao()
+    if funcionario_filter.isdigit():
+        adiantamentos = adiantamentos.filter(funcionario_id=int(funcionario_filter))
+    else:
+        funcionario_filter = ''
     
     if status_filter:
         adiantamentos = adiantamentos.filter(status=status_filter)
@@ -195,7 +208,7 @@ def adiantamento_list(request):
     if ano_filter:
         adiantamentos = adiantamentos.filter(data_adiantamento__year=ano_filter)
     
-    adiantamentos = adiantamentos.order_by('-data_adiantamento')
+    adiantamentos = adiantamentos.order_by('-data_adiantamento', '-pk')
     
     # Busca anos disponíveis para o filtro
     from django.db.models.functions import ExtractYear
@@ -216,6 +229,8 @@ def adiantamento_list(request):
         'mes_filter': mes_filter,
         'ano_filter': ano_filter,
         'anos_disponiveis': anos_disponiveis,
+        'registros_filter': registros_filter,
+        'funcionario_filter': funcionario_filter,
     }
     return render(request, 'funcionarios/adiantamento_list.html', context)
 
