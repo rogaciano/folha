@@ -501,3 +501,140 @@ class ConsultaAdiantamentosFuncionarioTest(TestCase):
                 data_adiantamento=date(2026, 10, 15), valor=Decimal('100'), status='D')
         resposta = self.client.get(reverse('funcionarios:detail', args=[self.funcionario.pk]))
         self.assertEqual([ad.pk for ad in resposta.context['adiantamentos']], [self.ad.pk])
+
+
+class DecimoTerceiroProporcionalTest(TestCase):
+    """Testes para o cálculo proporcional do 13º salário pela data de admissão"""
+
+    def setUp(self):
+        self.cpf_generator = CPF()
+        self.setor = Setor.objects.create(nome='TI')
+        self.funcao = Funcao.objects.create(nome='Desenvolvedor')
+        self.tipo_contrato = TipoContrato.objects.create(nome='CLT')
+        ProventoDesconto.objects.create(
+            nome='Salário Base',
+            codigo_referencia='SALARIO',
+            tipo='P',
+            impacto='F',
+        )
+
+    def _criar_funcionario(self, nome, data_admissao, salario):
+        func = Funcionario.objects.create(
+            nome_completo=nome,
+            cpf=self.cpf_generator.generate(),
+            data_admissao=data_admissao,
+            funcao=self.funcao,
+            setor=self.setor,
+            salario_base=salario,
+        )
+        Contrato.objects.create(
+            funcionario=func,
+            tipo_contrato=self.tipo_contrato,
+            data_inicio=data_admissao,
+            carga_horaria=40,
+            salario_mensal=salario,
+        )
+        return func
+
+    def test_avos_decimo_terceiro_regras_clt(self):
+        """Valida contagem de avos pela regra de >= 15 dias trabalhados no mês"""
+        casos = [
+            (date(2025, 12, 20), 2026, 12),  # Ano anterior -> integral
+            (date(2026, 1, 17), 2026, 12),   # Jan (31 dias): 31-17+1 = 15 dias -> conta Jan
+            (date(2026, 1, 18), 2026, 11),   # Jan (31 dias): 31-18+1 = 14 dias -> não conta Jan
+            (date(2026, 2, 14), 2026, 11),   # Fev não bissexto (28 dias): 15 dias -> conta Fev
+            (date(2026, 2, 15), 2026, 10),   # Fev não bissexto (28 dias): 14 dias -> não conta Fev
+            (date(2024, 2, 15), 2024, 11),   # Fev bissexto (29 dias): 15 dias -> conta Fev
+            (date(2026, 8, 1), 2026, 5),     # Ago..Dez = 5/12
+            (date(2026, 8, 17), 2026, 5),    # Ago (31 dias): 15 dias -> 5/12
+            (date(2026, 8, 18), 2026, 4),    # Ago (31 dias): 14 dias -> 4/12
+            (date(2026, 11, 16), 2026, 2),   # Nov (30 dias): 15 dias -> Nov + Dez = 2/12
+            (date(2026, 11, 17), 2026, 1),   # Nov (30 dias): 14 dias -> só Dez = 1/12
+            (date(2026, 12, 17), 2026, 1),   # Dez (31 dias): 15 dias -> 1/12
+            (date(2026, 12, 18), 2026, 0),   # Dez (31 dias): 14 dias -> 0/12
+            (date(2027, 1, 1), 2026, 0),     # Ano futuro -> 0/12
+        ]
+        for idx, (admissao, ano, esperado) in enumerate(casos):
+            func = self._criar_funcionario(f'Func {idx}', admissao, Decimal('2400.00'))
+            self.assertEqual(
+                func.avos_decimo_terceiro(ano),
+                esperado,
+                f'Falhou para admissão {admissao} no ano {ano}',
+            )
+
+    def test_primeira_e_segunda_parcela_proporcionais(self):
+        """Testa 1ª e 2ª parcela com funcionários de diferentes datas de admissão"""
+        # Admitido ano anterior: 12/12 de 2400 = 2400 (1ª=1200, 2ª=1200)
+        antigo = self._criar_funcionario('Antigo', date(2024, 3, 1), Decimal('2400.00'))
+        # Admitido em 01/08/2026: 5/12 de 2400 = 1000 (1ª=500, 2ª=500)
+        agosto = self._criar_funcionario('Agosto', date(2026, 8, 1), Decimal('2400.00'))
+        # Admitido em 10/11/2026: usa salário MENSAL integral (3600), 2/12 = 600 (1ª=300, 2ª=300)
+        novembro = self._criar_funcionario('Novembro', date(2026, 11, 10), Decimal('3600.00'))
+
+        folha_nov = FolhaService.gerar_folha(11, 2026)
+        ev1 = FolhaService.criar_evento_decimo_terceiro(
+            folha_nov, '13º Salário - 1ª Parcela', date(2026, 11, 30), parcela=1
+        )
+
+        self.assertEqual(ev1.itens.get(funcionario=antigo).valor_lancado, Decimal('1200.00'))
+        self.assertEqual(ev1.itens.get(funcionario=agosto).valor_lancado, Decimal('500.00'))
+        self.assertEqual(ev1.itens.get(funcionario=novembro).valor_lancado, Decimal('300.00'))
+        self.assertEqual(ev1.itens.get(funcionario=novembro).base_calculo, Decimal('3600.00'))
+        self.assertIn('5/12 avos', ev1.itens.get(funcionario=agosto).justificativa)
+        self.assertEqual(ev1.valor_total, Decimal('2000.00'))
+
+        # Novo contratado em 01/12/2026 (não recebeu 1ª parcela): 1/12 integral = 200.00
+        dezembro = self._criar_funcionario('Dezembro', date(2026, 12, 1), Decimal('2400.00'))
+        # Contratado em 20/12/2026 (menos de 15 dias em dez): 0/12 -> não entra no 13º
+        sem_direito = self._criar_funcionario('Sem Direito', date(2026, 12, 20), Decimal('2400.00'))
+
+        folha_dez = FolhaService.gerar_folha(12, 2026)
+        ev2 = FolhaService.criar_evento_decimo_terceiro(
+            folha_dez, '13º Salário - 2ª Parcela', date(2026, 12, 20), parcela=2
+        )
+
+        self.assertEqual(ev2.itens.get(funcionario=antigo).valor_lancado, Decimal('1200.00'))
+        self.assertEqual(ev2.itens.get(funcionario=agosto).valor_lancado, Decimal('500.00'))
+        self.assertEqual(ev2.itens.get(funcionario=novembro).valor_lancado, Decimal('300.00'))
+        self.assertEqual(ev2.itens.get(funcionario=dezembro).valor_lancado, Decimal('200.00'))
+        self.assertFalse(ev2.itens.filter(funcionario=sem_direito).exists())
+        self.assertEqual(ev2.valor_total, Decimal('2200.00'))
+
+    def test_segunda_parcela_ajusta_reajuste_salarial(self):
+        """Se houve reajuste entre a 1ª e a 2ª parcela, a 2ª parcela paga a diferença"""
+        func = self._criar_funcionario('Reajustado', date(2026, 8, 1), Decimal('2400.00'))
+
+        folha_nov = FolhaService.gerar_folha(11, 2026)
+        ev1 = FolhaService.criar_evento_decimo_terceiro(
+            folha_nov, '13º Salário - 1ª Parcela', date(2026, 11, 30), parcela=1
+        )
+        # 5/12 de 2400 = 1000 -> 1ª parcela = 500
+        self.assertEqual(ev1.itens.get(funcionario=func).valor_lancado, Decimal('500.00'))
+
+        # Reajuste em 01/12/2026 para 3600 -> 5/12 de 3600 = 1500 -> 2ª parcela = 1500 - 500 = 1000
+        contrato_ant = func.contratos.first()
+        contrato_ant.data_fim = date(2026, 11, 30)
+        contrato_ant.save()
+        Contrato.objects.create(
+            funcionario=func,
+            tipo_contrato=self.tipo_contrato,
+            data_inicio=date(2026, 12, 1),
+            carga_horaria=40,
+            salario_mensal=Decimal('3600.00'),
+        )
+
+        folha_dez = FolhaService.gerar_folha(12, 2026)
+        ev2 = FolhaService.criar_evento_decimo_terceiro(
+            folha_dez, '13º Salário - 2ª Parcela', date(2026, 12, 20), parcela=2
+        )
+        self.assertEqual(ev2.itens.get(funcionario=func).valor_lancado, Decimal('1000.00'))
+
+    def test_segunda_parcela_avulsa_sem_primeira_no_sistema(self):
+        """Sem 1ª parcela registrada no ano, 2ª parcela lança os 50% restantes do proporcional"""
+        func = self._criar_funcionario('Avulso', date(2026, 8, 1), Decimal('2400.00'))
+        folha_dez = FolhaService.gerar_folha(12, 2026)
+        ev2 = FolhaService.criar_evento_decimo_terceiro(
+            folha_dez, '13º Salário - 2ª Parcela', date(2026, 12, 20), parcela=2
+        )
+        # 5/12 de 2400 = 1000 -> 50% restante = 500
+        self.assertEqual(ev2.itens.get(funcionario=func).valor_lancado, Decimal('500.00'))

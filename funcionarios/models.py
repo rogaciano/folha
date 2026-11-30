@@ -140,6 +140,27 @@ class Funcionario(TimeStampedModel):
         ) / Decimal(dias_mes)).quantize(Decimal('0.01')) for c in contratos), Decimal('0.00'))
         return total.quantize(Decimal('0.01'))
 
+    def avos_decimo_terceiro(self, ano: int) -> int:
+        """
+        Calcula os avos (0 a 12) do 13º salário no ano de referência com base na data de admissão.
+        Regra CLT (Lei 4.090/1962): conta como 1/12 cada mês do ano (Jan–Dez) com 15 ou mais dias trabalhados.
+        """
+        if not self.data_admissao or self.data_admissao.year > ano:
+            return 0
+        if self.data_admissao.year < ano:
+            return 12
+
+        avos = 0
+        for mes in range(self.data_admissao.month, 13):
+            dias_mes = calendar.monthrange(ano, mes)[1]
+            inicio_mes = date(ano, mes, 1)
+            fim_mes = date(ano, mes, dias_mes)
+            inicio_efetivo = max(inicio_mes, self.data_admissao)
+            dias_trabalhados = (fim_mes - inicio_efetivo).days + 1
+            if dias_trabalhados >= 15:
+                avos += 1
+        return avos
+
     @property
     def tempo_empresa(self):
         """Calcula o tempo de empresa em anos, meses e dias"""

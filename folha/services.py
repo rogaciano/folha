@@ -215,6 +215,20 @@ class FolhaService:
             return evento
 
     @staticmethod
+    def _salario_base_decimo_terceiro(funcionario: Funcionario, folha: FolhaPagamento, data_evento: date) -> Decimal:
+        """Retorna o salário mensal integral vigente para cálculo do 13º salário."""
+        import calendar
+        dias_mes = calendar.monthrange(folha.ano, folha.mes)[1]
+        inicio, fim = date(folha.ano, folha.mes, 1), date(folha.ano, folha.mes, dias_mes)
+        contratos = funcionario.contratos_no_periodo(inicio, fim)
+        if not contratos:
+            raise ValidationError(f'{funcionario.nome_completo}: nenhum contrato vigente em {folha.mes:02d}/{folha.ano}.')
+        for contrato in contratos:
+            if contrato.data_inicio <= data_evento and (contrato.data_fim is None or contrato.data_fim >= data_evento):
+                return contrato.salario_mensal
+        return contratos[-1].salario_mensal
+
+    @staticmethod
     def criar_evento_decimo_terceiro(
         folha: FolhaPagamento,
         descricao: str,
@@ -222,12 +236,13 @@ class FolhaService:
         parcela: int = 1,
     ) -> EventoPagamento:
         """
-        Cria um evento de 13º salário e lança itens por funcionário.
+        Cria um evento de 13º salário e lança itens proporcionais à data de admissão por funcionário.
 
-        Regra simples:
-        - 1ª parcela: 50% do salário base como provento.
-        - 2ª parcela: 50% restante como provento. Descontos (INSS/IR) podem ser
-          adicionados manualmente conforme necessidade.
+        Regra (projeção anual Jan–Dez, CLT - fração >= 15 dias no mês = 1/12):
+        - Valor anual proporcional: salario_mensal * (avos / 12).
+        - 1ª parcela: 50% do valor anual proporcional.
+        - 2ª parcela: valor anual proporcional menos o que já foi lançado de 13º no ano
+          (ou 50% restante caso nenhuma 1ª parcela tenha sido lançada no sistema no ano).
         """
         if folha.status != 'R':
             raise ValidationError('Apenas folhas em rascunho podem ter novos eventos')
@@ -258,11 +273,63 @@ class FolhaService:
                     impacto='F',
                 )
 
-            fator = Decimal('0.50') if parcela == 1 else Decimal('0.50')
+            # Verifica se já existe algum evento de 13º (não cancelado) no mesmo ano
+            existe_13_anterior_no_ano = EventoPagamento.objects.filter(
+                folha_pagamento__ano=folha.ano,
+                tipo_evento='13',
+            ).exclude(status='C').exclude(pk=evento.pk).exists()
 
             total_evento = Decimal('0')
             for funcionario in Funcionario.objects.filter(contratos__in=folha.contratos_ativos.all()).distinct():
-                valor = (funcionario.salario_competencia(folha.mes, folha.ano) * fator).quantize(Decimal('0.01'))
+                avos = funcionario.avos_decimo_terceiro(folha.ano)
+                if avos <= 0:
+                    continue
+
+                salario_base = FolhaService._salario_base_decimo_terceiro(funcionario, folha, data_evento)
+                valor_anual = (salario_base * Decimal(avos) / Decimal('12')).quantize(Decimal('0.01'))
+
+                if parcela == 1:
+                    valor = (valor_anual * Decimal('0.50')).quantize(Decimal('0.01'))
+                    justificativa = (
+                        f'13º salário - 1ª parcela ({avos}/12 avos; '
+                        f'admissão {funcionario.data_admissao:%d/%m/%Y}; base R$ {salario_base})'
+                    )
+                else:
+                    ja_lancado_13 = ItemFolha.objects.filter(
+                        folha_pagamento__ano=folha.ano,
+                        evento_pagamento__tipo_evento='13',
+                        funcionario=funcionario,
+                        provento_desconto=provento_13,
+                    ).exclude(
+                        evento_pagamento__status='C'
+                    ).exclude(
+                        evento_pagamento=evento
+                    ).aggregate(total=models.Sum('valor_lancado'))['total'] or Decimal('0.00')
+
+                    if ja_lancado_13 > 0:
+                        valor = max(Decimal('0.00'), (valor_anual - ja_lancado_13).quantize(Decimal('0.01')))
+                        justificativa = (
+                            f'13º salário - 2ª parcela ({avos}/12 avos; '
+                            f'admissão {funcionario.data_admissao:%d/%m/%Y}; '
+                            f'base R$ {salario_base}; descontada 1ª parcela R$ {ja_lancado_13})'
+                        )
+                    elif existe_13_anterior_no_ano:
+                        # Admitido após a 1ª parcela: recebe o proporcional integral na 2ª parcela
+                        valor = valor_anual
+                        justificativa = (
+                            f'13º salário - 2ª parcela integral ({avos}/12 avos; '
+                            f'admissão {funcionario.data_admissao:%d/%m/%Y}; base R$ {salario_base})'
+                        )
+                    else:
+                        primeira_estimada = (valor_anual * Decimal('0.50')).quantize(Decimal('0.01'))
+                        valor = (valor_anual - primeira_estimada).quantize(Decimal('0.01'))
+                        justificativa = (
+                            f'13º salário - 2ª parcela ({avos}/12 avos; '
+                            f'admissão {funcionario.data_admissao:%d/%m/%Y}; base R$ {salario_base})'
+                        )
+
+                if valor <= 0:
+                    continue
 
                 ItemFolha.objects.create(
                     folha_pagamento=folha,
@@ -270,8 +337,10 @@ class FolhaService:
                     funcionario=funcionario,
                     provento_desconto=provento_13,
                     valor_lancado=valor,
-                    justificativa=f'13º salário - {parcela}ª parcela',
+                    base_calculo=salario_base,
+                    justificativa=justificativa,
                 )
+                FolhaService._criar_resumo_funcionario(folha, funcionario)
                 total_evento += valor
 
             evento.valor_total = total_evento.quantize(Decimal('0.01'))
