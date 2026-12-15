@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block title %}Regras de rateio - {{ block.super }}{% endblock %}
+{% block content %}
+{% include 'rateios/_estilo.html' %}
+<div class="space-y-6 rateio-fields">
+    <h1 class="text-3xl font-bold">{% if plano.pk %}Editar regras{% else %}Novo rateio mensal{% endif %}</h1>
+    <p class="text-gray-600">Os percentuais são calculados sobre o valor total do mês. As funções selecionadas no mesmo grupo dividem uma única parcela, igualmente. A soma pode ser menor que 100%.</p>
+    <form method="post" class="space-y-6">{% csrf_token %}
+        <section class="bg-white rounded-lg shadow p-6">{% include 'rateios/_campos.html' with campos=form %}</section>
+        <p class="text-sm text-gray-600">Participam somente funcionários vinculados à folha, com contrato na competência e com “Participa da Folha” marcado. A situação e a função são conferidas no cadastro na hora da prévia.</p>
+        {{ grupos.management_form }}<div class="text-red-700">{{ grupos.non_form_errors }}</div>
+        <div id="grupos" class="space-y-4">{% for grupo in grupos %}<fieldset class="bg-white rounded-lg shadow p-6"><legend class="font-semibold">Grupo {{ forloop.counter }}</legend>{% include 'rateios/_campos.html' with campos=grupo %}</fieldset>{% endfor %}</div>
+        <button type="button" id="adicionar-grupo" class="border border-blue-600 text-blue-600 rounded-md px-4 py-2">Adicionar grupo</button>
+        <p class="text-sm text-gray-500">Deixe grupos extras vazios ou marque “Excluir” para removê-los. Alterações nas regras valerão para próximas aplicações; o histórico permanece igual.</p>
+        <div class="flex gap-4 items-center"><button class="bg-blue-600 text-white rounded-md px-4 py-2" type="submit">Salvar regras</button><a href="{% url 'rateios:lista' %}" class="text-gray-600">Voltar</a></div>
+    </form>
+    <template id="grupo-vazio"><fieldset class="bg-white rounded-lg shadow p-6"><legend class="font-semibold">Novo grupo</legend>{% include 'rateios/_campos.html' with campos=grupos.empty_form %}</fieldset></template>
+</div>
+<script>
+document.getElementById('adicionar-grupo').addEventListener('click', function () {
+    const total = document.getElementById('id_grupos-TOTAL_FORMS');
+    if (Number(total.value) >= 20) return;
+    const html = document.getElementById('grupo-vazio').innerHTML.replace(/__prefix__/g, total.value);
+    document.getElementById('grupos').insertAdjacentHTML('beforeend', html);
+    total.value = Number(total.value) + 1;
+});
+</script>
+{% endblock %}

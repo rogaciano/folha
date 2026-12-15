@@ -559,6 +559,32 @@ class RelatorioPagamentoExporter:
         self.evento = evento
         self.filtro_pagamento = filtro_pagamento
 
+    def _resumos_evento(self):
+        """Mantém o relatório de um evento, inclusive rateio, separado do mês."""
+        from types import SimpleNamespace
+        from decimal import Decimal
+        resumos = {}
+        itens = self.evento.itens.select_related(
+            'funcionario', 'funcionario__funcao', 'funcionario__setor', 'provento_desconto',
+        ).order_by('funcionario__nome_completo', 'funcionario_id', 'pk')
+        for item in itens:
+            if item.funcionario_id not in resumos:
+                resumos[item.funcionario_id] = SimpleNamespace(
+                    funcionario=item.funcionario, total_proventos=Decimal('0.00'),
+                    total_descontos=Decimal('0.00'), valor_liquido=Decimal('0.00'),
+                    pago=True, data_pagamento=None,
+                )
+            resumo = resumos[item.funcionario_id]
+            if item.provento_desconto.tipo == 'P':
+                resumo.total_proventos += item.valor_lancado
+            else:
+                resumo.total_descontos += item.valor_lancado
+            resumo.valor_liquido = resumo.total_proventos - resumo.total_descontos
+            resumo.pago = resumo.pago and item.pago
+            if item.data_pagamento:
+                resumo.data_pagamento = max(resumo.data_pagamento or item.data_pagamento, item.data_pagamento)
+        return list(resumos.values())
+
     def export_pdf(self):
         buffer = BytesIO()
         doc = SimpleDocTemplate(
@@ -751,8 +777,8 @@ class RelatorioPagamentoExporter:
                 ""
             ]
         else:
-            # Visão Consolidada Geral
-            resumos = self.folha.resumos.select_related('funcionario', 'funcionario__funcao', 'funcionario__setor').order_by('funcionario__nome_completo')
+            # Eventos próprios (como rateios) usam apenas seus lançamentos.
+            resumos = self._resumos_evento() if self.evento else self.folha.resumos.select_related('funcionario', 'funcionario__funcao', 'funcionario__setor').order_by('funcionario__nome_completo')
             headers = ['Nº', 'Colaborador', 'Cargo / Setor', 'Chave PIX', 'Total Proventos', 'Total Descontos', 'Total Líquido', 'Status']
             col_widths = [1.2*cm, 6.0*cm, 4.5*cm, 4.5*cm, 3.2*cm, 3.2*cm, 3.5*cm, 2.6*cm]
             

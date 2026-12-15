@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Histórico do rateio - {{ block.super }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+    <h1 class="text-3xl font-bold">{{ previsao.plano_nome }} · {{ previsao.mes|stringformat:'02d' }}/{{ previsao.ano|stringformat:'d' }}</h1>
+    <p class="text-gray-600">Aplicado em {{ aplicacao.created_at|date:'d/m/Y H:i' }}{% if aplicacao.usuario %} por {{ aplicacao.usuario }}{% endif %}. Estes valores e participantes são os registrados na confirmação.</p>
+    {% if itens_removidos %}<p class="bg-yellow-50 text-yellow-800 p-4 rounded-md">{{ itens_removidos }} lançamento(s) desta aplicação foram removidos da folha posteriormente. O histórico original foi preservado; este rateio não pode ser reaplicado nesta competência.</p>{% endif %}
+    {% include 'rateios/_previa.html' %}
+    <div class="flex gap-4"><a class="text-blue-600" href="{% url 'rateios:lista' %}">Voltar aos rateios</a>{% if aplicacao.folha_id and aplicacao.evento_id %}<a class="text-blue-600" href="{% url 'folha:detail' aplicacao.folha_id %}?evento={{ aplicacao.evento_id }}">Ver lançamentos na folha</a>{% endif %}</div>
+</div>
+{% endblock %}

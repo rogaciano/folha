@@ -1,0 +1,15 @@
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="bg-white rounded-lg shadow p-5"><p class="text-sm text-gray-500">Valor total do mês</p><p class="text-2xl font-bold">R$ {{ previsao.valor_base|floatformat:2 }}</p></div>
+    <div class="bg-white rounded-lg shadow p-5"><p class="text-sm text-gray-500">Distribuído · {{ previsao.percentual_total|floatformat:2 }}%</p><p class="text-2xl font-bold text-green-700">R$ {{ previsao.total_distribuido|floatformat:2 }}</p></div>
+    <div class="bg-white rounded-lg shadow p-5"><p class="text-sm text-gray-500">Sem distribuir</p><p class="text-2xl font-bold">R$ {{ previsao.saldo_nao_distribuido|floatformat:2 }}</p></div>
+</div>
+{% for grupo in previsao.grupos %}
+<section class="bg-white rounded-lg shadow p-6 space-y-3">
+    <h3 class="text-xl font-semibold">{{ grupo.nome }} · {{ grupo.percentual|floatformat:2 }}%</h3>
+    <p>{{ grupo.quantidade }} participante(s) · R$ {{ grupo.valor|floatformat:2 }} para o grupo.</p>
+    <p class="text-sm text-gray-500">Funções: {{ grupo.funcoes|join:', ' }}. Setores: {{ grupo.setores|join:', '|default:'Todos' }}.</p>
+    <div class="overflow-x-auto"><table class="min-w-full text-sm text-left"><thead><tr class="border-b"><th class="py-3">Funcionário</th><th class="p-3">Função</th><th class="p-3">Setor</th><th class="py-3 text-right">Valor individual</th></tr></thead>
+    <tbody>{% for linha in grupo.linhas %}<tr class="border-b"><td class="py-3">{{ linha.nome }}</td><td class="p-3">{{ linha.funcao }}</td><td class="p-3">{{ linha.setor }}</td><td class="py-3 text-right font-semibold">R$ {{ linha.valor|floatformat:2 }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endfor %}
+<p class="text-sm text-gray-500">O valor de cada grupo é limitado aos centavos disponíveis. Na divisão, diferenças de um centavo são atribuídas por ordem alfabética, com desempate pelo cadastro. A soma dos valores individuais corresponde exatamente ao total do grupo.</p>

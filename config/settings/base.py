@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     'core.apps.CoreConfig',
     'funcionarios.apps.FuncionariosConfig',
     'folha.apps.FolhaConfig',
+    'rateios.apps.RateiosConfig',
 ]
 
 MIDDLEWARE = [

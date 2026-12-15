@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Rateios mensais - {{ block.super }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+        <div><h1 class="text-3xl font-bold">Rateios mensais</h1><p class="mt-2 text-gray-600">Salve as regras uma vez. A cada mês, informe o valor e confira a distribuição.</p></div>
+        <a href="{% url 'rateios:novo' %}" class="rounded-md bg-blue-600 px-4 py-2 text-white">Novo rateio</a>
+    </div>
+    {% for plano in planos %}
+    <section class="rounded-lg bg-white p-6 shadow space-y-4">
+        <div class="flex flex-wrap justify-between gap-4">
+            <h2 class="text-xl font-semibold">{{ plano.nome }} {% if not plano.ativo %}<span class="text-sm text-gray-500">(Inativo)</span>{% endif %}</h2>
+            <div class="flex gap-4"><a class="text-blue-600" href="{% url 'rateios:editar' plano.pk %}">Editar regras</a>{% if plano.ativo %}<a class="text-blue-600 font-semibold" href="{% url 'rateios:aplicar' plano.pk %}">Aplicar no mês</a>{% endif %}</div>
+        </div>
+        {% for grupo in plano.grupos.all %}<p><strong>{{ grupo.percentual|floatformat:2 }}% — {{ grupo.nome }}</strong>: {% for funcao in grupo.funcoes.all %}{{ funcao.nome }}{% if not forloop.last %}, {% endif %}{% endfor %}. Divisão igual entre os participantes.</p>{% endfor %}
+        <p class="text-sm text-gray-500">A parte do valor sem percentual definido fica sem distribuir.</p>
+    </section>
+    {% empty %}<div class="rounded-lg bg-white p-6 shadow">Nenhum rateio salvo. O formulário de novo rateio já sugere suporte (40%) e gerência (20%).</div>{% endfor %}
+    <section class="rounded-lg bg-white p-6 shadow">
+        <h2 class="text-xl font-semibold mb-4">Últimas aplicações</h2>
+        <div class="overflow-x-auto"><table class="min-w-full text-sm text-left"><thead><tr class="border-b"><th class="p-3">Competência</th><th class="p-3">Rateio</th><th class="p-3 text-right">Valor base</th><th class="p-3 text-right">Distribuído</th><th class="p-3 text-right">Sem distribuir</th><th class="p-3">Conferência</th></tr></thead>
+        <tbody>{% for aplicacao in aplicacoes %}<tr class="border-b"><td class="p-3">{{ aplicacao.mes|stringformat:'02d' }}/{{ aplicacao.ano|stringformat:'d' }}</td><td class="p-3">{{ aplicacao.snapshot.plano_nome }}</td><td class="p-3 text-right">R$ {{ aplicacao.valor_base|floatformat:2 }}</td><td class="p-3 text-right">R$ {{ aplicacao.total_distribuido|floatformat:2 }}</td><td class="p-3 text-right">R$ {{ aplicacao.saldo_nao_distribuido|floatformat:2 }}</td><td class="p-3"><a class="text-blue-600" href="{% url 'rateios:historico' aplicacao.pk %}">Ver detalhes</a></td></tr>{% empty %}<tr><td class="p-3 text-gray-500" colspan="6">Nenhum rateio aplicado.</td></tr>{% endfor %}</tbody></table></div>
+    </section>
+</div>
+{% endblock %}

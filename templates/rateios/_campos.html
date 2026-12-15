@@ -1,0 +1,5 @@
+{% for hidden in campos.hidden_fields %}{{ hidden }}{% endfor %}
+{{ campos.non_field_errors }}
+{% for field in campos.visible_fields %}
+<div class="mb-4"><label for="{{ field.id_for_label }}" class="block font-medium mb-1">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="text-sm text-gray-500 mt-1">{{ field.help_text }}</p>{% endif %}<div class="text-red-700">{{ field.errors }}</div></div>
+{% endfor %}

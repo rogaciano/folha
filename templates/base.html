@@ -90,6 +90,10 @@
                                 <i data-lucide="receipt" class="w-4 h-4 mr-3 text-rose-400"></i>
                                 Folha de Pagamento
                             </a>
+                            <a href="{% url 'rateios:lista' %}" class="flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors {% if request.resolver_match.app_name == 'rateios' %}bg-blue-600 text-white{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
+                                <i data-lucide="pie-chart" class="w-4 h-4 mr-3 text-sky-400"></i>
+                                Rateios mensais
+                            </a>
                             <a href="{% url 'funcionarios:adiantamento_list' %}" 
                                class="flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors {% if 'adiantamento' in request.path %}bg-blue-600 text-white shadow-sm shadow-blue-600/30{% else %}text-slate-300 hover:bg-slate-800 hover:text-white{% endif %}">
                                 <i data-lucide="calendar" class="w-4 h-4 mr-3 text-yellow-400"></i>
