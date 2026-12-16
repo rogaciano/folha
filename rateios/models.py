@@ -36,7 +36,7 @@ class GrupoRateio(models.Model):
 class AplicacaoRateio(TimeStampedModel):
     plano = models.ForeignKey(PlanoRateio, on_delete=models.PROTECT, related_name='aplicacoes')
     folha = models.ForeignKey('folha.FolhaPagamento', null=True, on_delete=models.SET_NULL)
-    evento = models.OneToOneField('folha.EventoPagamento', null=True, on_delete=models.SET_NULL)
+    evento = models.ForeignKey('folha.EventoPagamento', null=True, on_delete=models.SET_NULL)
     mes = models.PositiveSmallIntegerField()
     ano = models.PositiveSmallIntegerField()
     valor_base = models.DecimalField(max_digits=10, decimal_places=2)

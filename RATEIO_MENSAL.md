@@ -17,9 +17,9 @@ contrato: a divisão dentro de cada grupo é igual.
 ## Aplicação mensal
 
 1. Gere a folha da competência e mantenha-a em rascunho.
-2. No plano salvo, clique em **Aplicar no mês** e informe o valor base.
+2. No plano salvo, clique em **Aplicar no mês**, escolha um evento existente (como **Pagamento Final**) em rascunho e informe o valor base.
 3. Confira os participantes e valores na prévia.
-4. Confirme para criar os lançamentos em um evento próprio da folha.
+4. Confirme para somar os lançamentos ao evento escolhido, sem criar outra folha ou evento. A prévia identifica o destino; trocar o destino exige nova conferência.
 
 Cada valor individual é calculado pelo percentual do grupo dividido pela
 quantidade de participantes e depois arredondado para reais inteiros: de R$ 0,50

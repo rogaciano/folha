@@ -3,7 +3,7 @@
 {% block content %}
 {% include 'rateios/_estilo.html' %}
 <div class="space-y-6 rateio-fields">
-    <div><h1 class="text-3xl font-bold">{{ plano.nome }}</h1><p class="mt-2 text-gray-600">Informe o valor deste mês. Os lançamentos só serão criados após a confirmação da prévia.</p></div>
+    <div><h1 class="text-3xl font-bold">{{ plano.nome }}</h1><p class="mt-2 text-gray-600">Escolha o evento de destino e informe o valor deste mês. Os lançamentos só serão criados após a confirmação da prévia.</p></div>
     <form method="post" class="bg-white rounded-lg shadow p-6">{% csrf_token %}
         {% include 'rateios/_campos.html' with campos=form %}
         <button class="bg-blue-600 text-white rounded-md px-4 py-2" type="submit" name="acao" value="previa">Conferir distribuição</button>
@@ -11,12 +11,13 @@
     </form>
     {% if previsao %}
     <h2 class="text-xl font-semibold">Prévia · {{ previsao.mes|stringformat:'02d' }}/{{ previsao.ano|stringformat:'d' }}</h2>
+    <p class="text-blue-800">Destino: <strong>{{ previsao.evento_descricao }}</strong></p>
     {% include 'rateios/_previa.html' %}
     <form method="post" class="rounded-lg bg-blue-50 p-6 space-y-4">{% csrf_token %}{% load l10n %}
-        <input type="hidden" name="folha" value="{{ previsao.folha_id|unlocalize }}">
+        <input type="hidden" name="evento" value="{{ previsao.evento_id|unlocalize }}">
         <input type="hidden" name="valor_base" value="{{ previsao.valor_base }}">
         <input type="hidden" name="token" value="{{ token }}">
-        <p>Os valores acima serão adicionados como <strong>{{ previsao.provento_nome }}</strong> em um evento próprio da folha. O saldo sem distribuir não gera lançamentos.</p>
+        <p>Os valores acima serão adicionados como <strong>{{ previsao.provento_nome }}</strong> no evento <strong>{{ previsao.evento_descricao }}</strong>, junto aos lançamentos existentes. O saldo sem distribuir não gera lançamentos.</p>
         <button type="submit" name="acao" value="confirmar" class="rounded-md bg-green-700 text-white px-4 py-2">Confirmar e lançar na folha</button>
     </form>
     {% endif %}

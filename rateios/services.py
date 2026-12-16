@@ -21,7 +21,18 @@ def arredondar_individual(valor):
     return valor.quantize(Decimal('1'), rounding=ROUND_HALF_UP).quantize(Decimal('.01'))
 
 
-def calcular_previa(plano, folha, valor_base):
+def obter_destino(folha, evento=None):
+    if evento is None:
+        candidatos = list(folha.eventos.filter(tipo_evento='PF', status='R')[:2])
+        if len(candidatos) != 1:
+            raise ValidationError('Selecione um evento existente em rascunho para receber os lançamentos.')
+        evento = candidatos[0]
+    if evento.folha_pagamento_id != folha.pk or evento.status != 'R' or evento.tipo_evento == 'AD':
+        raise ValidationError('O destino deve ser um evento em rascunho desta folha, diferente de adiantamento.')
+    return evento
+
+
+def calcular_previa(plano, folha, valor_base, evento=None):
     if not plano.ativo or folha.status != 'R':
         raise ValidationError('Selecione um rateio ativo e uma folha em rascunho.')
     if not plano.provento.ativo or plano.provento.tipo != 'P' or plano.provento.impacto != 'F':
@@ -31,6 +42,7 @@ def calcular_previa(plano, folha, valor_base):
         raise ValidationError('Informe um valor positivo com até duas casas decimais.')
     if AplicacaoRateio.objects.filter(plano=plano, mes=folha.mes, ano=folha.ano).exists():
         raise ValidationError('Este rateio já foi aplicado nesta competência. Consulte o histórico.')
+    evento = obter_destino(folha, evento)
     grupos = list(plano.grupos.prefetch_related('funcoes', 'setores'))
     percentual_total = sum((g.percentual for g in grupos), Decimal('0'))
     if not grupos or percentual_total > 100 or any(g.percentual <= 0 for g in grupos):
@@ -85,6 +97,7 @@ def calcular_previa(plano, folha, valor_base):
         'arredondamento': 'real_inteiro_metade_para_cima',
         'plano_id': plano.pk, 'plano_nome': plano.nome, 'provento_id': plano.provento_id,
         'provento_nome': plano.provento.nome, 'situacoes': plano.situacoes,
+        'evento_id': evento.pk, 'evento_descricao': evento.descricao,
         'folha_id': folha.pk, 'mes': folha.mes, 'ano': folha.ano,
         'valor_base': str(valor_base.quantize(Decimal('.01'))),
         'percentual_total': str(percentual_total), 'total_distribuido': str(total),
@@ -101,11 +114,13 @@ def token_previa(previsao):
 
 
 @transaction.atomic
-def aplicar_rateio(plano, folha, valor_base, token, usuario):
+def aplicar_rateio(plano, folha, valor_base, token, usuario, evento=None):
     # Serializa aplicações na mesma folha e alterações de regras deste plano.
     folha = FolhaPagamento.objects.select_for_update().get(pk=folha.pk)
     plano = PlanoRateio.objects.select_for_update().select_related('provento').get(pk=plano.pk)
-    previsao = calcular_previa(plano, folha, valor_base)
+    evento = obter_destino(folha, evento)
+    evento = EventoPagamento.objects.select_for_update().get(pk=evento.pk)
+    previsao = calcular_previa(plano, folha, valor_base, evento)
     try:
         confirmada = signing.loads(token, salt=SALT, max_age=1800)
     except signing.BadSignature:
@@ -113,10 +128,6 @@ def aplicar_rateio(plano, folha, valor_base, token, usuario):
     if confirmada != assinatura(previsao):
         raise ValidationError('Os dados ou participantes mudaram. Gere uma nova prévia e confira os valores.')
 
-    evento = EventoPagamento.objects.create(
-        folha_pagamento=folha, tipo_evento='OU', descricao=f'Rateio: {plano.nome}',
-        data_evento=date(folha.ano, folha.mes, calendar.monthrange(folha.ano, folha.mes)[1]),
-    )
     aplicacao = AplicacaoRateio.objects.create(
         plano=plano, folha=folha, evento=evento, mes=folha.mes, ano=folha.ano,
         valor_base=valor_base, total_distribuido=previsao['total_distribuido'],

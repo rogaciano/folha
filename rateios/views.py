@@ -75,12 +75,14 @@ def aplicar(request, pk):
     if request.method == 'POST' and form.is_valid():
         try:
             dados = form.cleaned_data
+            evento = dados['evento']
+            folha = evento.folha_pagamento
             if request.POST.get('acao') == 'confirmar':
-                aplicacao = aplicar_rateio(plano, dados['folha'], dados['valor_base'],
-                                           request.POST.get('token', ''), request.user)
+                aplicacao = aplicar_rateio(plano, folha, dados['valor_base'],
+                                           request.POST.get('token', ''), request.user, evento=evento)
                 messages.success(request, 'Rateio aplicado na folha. O saldo não distribuído foi preservado no histórico.')
                 return redirect('rateios:historico', pk=aplicacao.pk)
-            previsao = calcular_previa(plano, dados['folha'], dados['valor_base'])
+            previsao = calcular_previa(plano, folha, dados['valor_base'], evento=evento)
             token = token_previa(previsao)
         except ValidationError as e:
             form.add_error(None, e)

@@ -725,8 +725,8 @@ class RelatorioPagamentoExporter:
                 ""
             ]
         elif self.evento and self.evento.tipo_evento == 'PF':
-            # Pagamento Final do Mês
-            resumos = self.folha.resumos.select_related('funcionario', 'funcionario__funcao', 'funcionario__setor').order_by('funcionario__nome_completo')
+            # Somente os itens do Pagamento Final selecionado.
+            resumos = self._resumos_evento()
             headers = ['Nº', 'Colaborador / Cargo', 'Chave PIX', 'Salário Bruto', 'Desc. Adiant.', 'Líquido a Pagar', 'Situação', 'Visto / Assinatura']
             col_widths = [1.0*cm, 5.8*cm, 4.2*cm, 3.0*cm, 2.8*cm, 3.2*cm, 2.7*cm, 4.0*cm]
             

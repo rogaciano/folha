@@ -11,7 +11,7 @@ from validate_docbr import CPF
 
 from core.models import Funcao, Setor, TipoContrato, ProventoDesconto
 from funcionarios.models import Funcionario, Contrato
-from folha.models import FolhaPagamento, ItemFolha
+from folha.models import FolhaPagamento, ItemFolha, EventoPagamento
 from .forms import GruposFormSet
 from .models import PlanoRateio, GrupoRateio, AplicacaoRateio
 from .services import calcular_previa, aplicar_rateio, token_previa, arredondar_individual
@@ -22,6 +22,7 @@ class RateioTest(TestCase):
         self.usuario = get_user_model().objects.create_user(username='rateios')
         self.client.force_login(self.usuario)
         self.folha = FolhaPagamento.objects.create(mes=12, ano=2026)
+        self.evento = EventoPagamento.objects.create(folha_pagamento=self.folha, tipo_evento='PF', descricao='Pagamento Final', data_evento=date(2026, 12, 31))
         self.setor = Setor.objects.create(nome='Operação')
         self.tipo = TipoContrato.objects.create(nome='PJ')
         self.senior = Funcao.objects.create(nome='Suporte Sênior')
@@ -110,6 +111,7 @@ class RateioTest(TestCase):
     def test_novo_mes_novo_valor_preserva_historico(self):
         anterior = self.aplicar()
         folha = FolhaPagamento.objects.create(mes=1, ano=2027)
+        EventoPagamento.objects.create(folha_pagamento=folha, tipo_evento='PF', descricao='Pagamento Final', data_evento=date(2027, 1, 31))
         folha.contratos_ativos.set(self.folha.contratos_ativos.all())
         novo = self.aplicar('20000', folha)
         self.assertEqual(novo.total_distribuido, '12000.00')
@@ -143,7 +145,7 @@ class RateioTest(TestCase):
                 self.aplicar()
         self.assertFalse(AplicacaoRateio.objects.exists())
         self.assertFalse(ItemFolha.objects.exists())
-        self.assertFalse(self.folha.eventos.exists())
+        self.assertEqual(self.folha.eventos.count(), 1)
 
     def test_soma_maior_100_e_funcoes_repetidas(self):
         self.gestao.percentual = 70; self.gestao.save()
@@ -167,7 +169,7 @@ class RateioTest(TestCase):
         for url in [reverse('rateios:lista'), reverse('rateios:novo'), reverse('rateios:editar', args=[self.plano.pk])]:
             self.assertEqual(self.client.get(url).status_code, 200)
         url = reverse('rateios:aplicar', args=[self.plano.pk])
-        data = {'folha': self.folha.pk, 'valor_base': '10000', 'acao': 'previa'}
+        data = {'evento': self.evento.pk, 'valor_base': '10000', 'acao': 'previa'}
         response = self.client.post(url, data)
         self.assertContains(response, '4.000,00')
         self.assertFalse(ItemFolha.objects.exists())
@@ -207,7 +209,7 @@ class RateioTest(TestCase):
         from folha.models import EventoPagamento
         from folha.exports import RelatorioPagamentoExporter
         from reportlab.platypus import Paragraph
-        outro = EventoPagamento.objects.create(folha_pagamento=self.folha, tipo_evento='PF',
+        outro = EventoPagamento.objects.create(folha_pagamento=self.folha, tipo_evento='OU',
             descricao='Pagamento final', data_evento=date(2026, 12, 31))
         ItemFolha.objects.create(folha_pagamento=self.folha, evento_pagamento=outro,
             funcionario=self.funcionarios[0], provento_desconto=self.provento, valor_lancado=Decimal('9999'))
@@ -252,3 +254,44 @@ class RateioTest(TestCase):
         self.gestao.delete()
         with self.assertRaisesMessage(ValidationError, 'ultrapassa'):
             self.previa('3.00')
+
+
+    def test_rateio_soma_no_pagamento_final_sem_criar_evento(self):
+        original = ItemFolha.objects.create(folha_pagamento=self.folha, evento_pagamento=self.evento,
+            funcionario=self.funcionarios[0], provento_desconto=self.provento, valor_lancado=Decimal('2400'))
+        aplicacao = self.aplicar()
+        self.assertEqual(aplicacao.evento_id, self.evento.pk)
+        self.assertEqual(self.folha.eventos.count(), 1)
+        self.evento.refresh_from_db()
+        original.refresh_from_db()
+        self.assertEqual(original.valor_lancado, Decimal('2400'))
+        self.assertEqual(self.evento.valor_total, Decimal('8400'))
+        self.assertEqual(self.folha.resumos.get(funcionario=self.funcionarios[0]).total_proventos, Decimal('4400'))
+
+    def test_dois_planos_podem_usar_mesmo_destino(self):
+        primeiro = self.aplicar()
+        segundo = PlanoRateio.objects.create(nome='Outro plano', provento=self.provento, situacoes=['A'])
+        grupo = GrupoRateio.objects.create(plano=segundo, nome='Gerência', percentual=20)
+        grupo.funcoes.set([self.gerente])
+        previa = calcular_previa(segundo, self.folha, Decimal('10000'), self.evento)
+        aplicacao = aplicar_rateio(segundo, self.folha, Decimal('10000'), token_previa(previa), self.usuario, evento=self.evento)
+        self.assertEqual(primeiro.evento_id, aplicacao.evento_id)
+        self.evento.refresh_from_db()
+        self.assertEqual(self.evento.valor_total, Decimal('8000'))
+        self.assertEqual(self.folha.eventos.count(), 1)
+
+    def test_destino_invalido_e_troca_apos_previa(self):
+        from .forms import AplicarForm
+        outro = EventoPagamento.objects.create(folha_pagamento=self.folha, tipo_evento='OU',
+            descricao='Outro destino', data_evento=date(2026, 12, 31))
+        token = token_previa(self.previa())
+        with self.assertRaisesMessage(ValidationError, 'mudaram'):
+            aplicar_rateio(self.plano, self.folha, Decimal('10000'), token, self.usuario, evento=outro)
+        outro.tipo_evento='AD'; outro.save()
+        with self.assertRaises(ValidationError):
+            calcular_previa(self.plano, self.folha, Decimal('10000'), outro)
+        self.assertNotIn(outro, AplicarForm().fields['evento'].queryset)
+        self.evento.status='F'; self.evento.save()
+        with self.assertRaises(ValidationError):
+            aplicar_rateio(self.plano, self.folha, Decimal('10000'), token, self.usuario, evento=self.evento)
+        self.assertFalse(AplicacaoRateio.objects.exists())

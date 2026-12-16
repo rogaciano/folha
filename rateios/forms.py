@@ -2,7 +2,7 @@ from decimal import Decimal
 from django import forms
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from core.models import ProventoDesconto, Funcao, Setor
-from folha.models import FolhaPagamento
+from folha.models import EventoPagamento
 from .models import PlanoRateio, GrupoRateio
 
 
@@ -69,6 +69,10 @@ GruposFormSet = inlineformset_factory(
 
 
 class AplicarForm(forms.Form):
-    folha = forms.ModelChoiceField(label='Competência / folha', queryset=FolhaPagamento.objects.filter(status='R'))
+    evento = forms.ModelChoiceField(
+        label='Evento de destino (ex.: Pagamento Final)',
+        queryset=EventoPagamento.objects.filter(status='R', folha_pagamento__status='R').exclude(tipo_evento='AD').select_related('folha_pagamento'),
+        help_text='Selecione um evento existente da competência. Os valores serão somados aos lançamentos dele.',
+    )
     valor_base = forms.DecimalField(label='Valor total do mês (R$)', min_value=Decimal('.01'),
                                     max_digits=10, decimal_places=2)
