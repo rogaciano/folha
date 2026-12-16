@@ -14,7 +14,7 @@ from funcionarios.models import Funcionario, Contrato
 from folha.models import FolhaPagamento, ItemFolha
 from .forms import GruposFormSet
 from .models import PlanoRateio, GrupoRateio, AplicacaoRateio
-from .services import calcular_previa, aplicar_rateio, token_previa
+from .services import calcular_previa, aplicar_rateio, token_previa, arredondar_individual
 
 
 class RateioTest(TestCase):
@@ -59,12 +59,14 @@ class RateioTest(TestCase):
         self.assertEqual([Decimal(l['valor']) for l in p['grupos'][1]['linhas']], [Decimal('1000')]*2)
         self.assertFalse(ItemFolha.objects.exists())
 
-    def test_centavos_somam_exatamente_e_nao_excedem_base(self):
+    def test_arredondamento_atualiza_totais_e_saldo(self):
         self.funcionario('Eduardo', self.senior)
         p = self.previa('100.01')
         valores = [Decimal(l['valor']) for l in p['grupos'][0]['linhas']]
-        self.assertEqual(valores, [Decimal('13.34'), Decimal('13.33'), Decimal('13.33')])
+        self.assertEqual(valores, [Decimal('13.00')] * 3)
         self.assertEqual(sum(valores), Decimal(p['grupos'][0]['valor']))
+        self.assertEqual(Decimal(p['total_distribuido']), Decimal('59.00'))
+        self.assertEqual(Decimal(p['saldo_nao_distribuido']), Decimal('41.01'))
         self.assertEqual(Decimal(p['total_distribuido']) + Decimal(p['saldo_nao_distribuido']), Decimal('100.01'))
 
     def test_filtros_excluem_inativos_fora_da_folha_e_sem_participacao(self):
@@ -218,3 +220,35 @@ class RateioTest(TestCase):
         textos = ' '.join(str(c.args[0]) for c in paragraph.call_args_list)
         self.assertIn('6,000.00', textos)
         self.assertNotIn('15,999.00', textos)
+
+
+    def test_arredondamento_exemplos_e_limite_meio_real(self):
+        for entrada, esperado in [('191.15', '191.00'), ('477.85', '478.00'),
+                                  ('191.49', '191.00'), ('191.50', '192.00'),
+                                  ('192.50', '193.00'), ('191.4999', '191.00')]:
+            with self.subTest(entrada=entrada):
+                self.assertEqual(arredondar_individual(Decimal(entrada)), Decimal(esperado))
+
+    def test_aplica_valores_inteiros_e_preserva_snapshot_antigo(self):
+        aplicacao = self.aplicar('2389.25')
+        self.assertEqual(list(aplicacao.parcelas.values_list('valor', flat=True)),
+                         [Decimal('478'), Decimal('478'), Decimal('239'), Decimal('239')])
+        self.assertEqual(aplicacao.evento.valor_total, Decimal('1434'))
+        aplicacao.refresh_from_db()
+        self.assertEqual(aplicacao.saldo_nao_distribuido, Decimal('955.25'))
+        self.assertEqual(aplicacao.snapshot['arredondamento'], 'real_inteiro_metade_para_cima')
+        antigo = aplicacao.snapshot.copy()
+        antigo.pop('arredondamento')
+        antigo['grupos'][0]['linhas'][0]['valor'] = '477.85'
+        aplicacao.snapshot = antigo
+        aplicacao.save()
+        response = self.client.get(reverse('rateios:historico', args=[aplicacao.pk]))
+        self.assertContains(response, '477,85')
+        self.assertNotContains(response, 'Cada valor individual é arredondado')
+
+    def test_arredondamento_nao_ultrapassa_orcamento(self):
+        self.suporte.percentual = 100
+        self.suporte.save()
+        self.gestao.delete()
+        with self.assertRaisesMessage(ValidationError, 'ultrapassa'):
+            self.previa('3.00')

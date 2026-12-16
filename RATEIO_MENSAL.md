@@ -21,10 +21,14 @@ contrato: a divisão dentro de cada grupo é igual.
 3. Confira os participantes e valores na prévia.
 4. Confirme para criar os lançamentos em um evento próprio da folha.
 
-O valor de cada grupo é truncado aos centavos para não exceder o percentual.
-Centavos restantes na divisão entre pessoas são distribuídos por ordem
-alfabética, com desempate pelo identificador do cadastro. O saldo não
-distribuído inclui frações que não completaram um centavo.
+Cada valor individual é calculado pelo percentual do grupo dividido pela
+quantidade de participantes e depois arredondado para reais inteiros: de R$ 0,50
+para cima, sobe; abaixo disso, desce. Exemplos: R$ 191,15 → R$ 191,00;
+R$ 477,85 → R$ 478,00. Todos do mesmo grupo recebem o mesmo valor.
+
+Os totais e o saldo sem distribuir usam a soma dos valores arredondados.
+Se essa soma ultrapassar o valor base disponível, a aplicação é bloqueada para
+revisão dos percentuais. Aplicações anteriores mantêm os valores originais.
 
 Grupos sem participantes, funções repetidas entre grupos e soma superior a
 100% impedem a aplicação. A confirmação exige uma prévia válida de até 30

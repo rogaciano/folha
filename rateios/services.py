@@ -2,7 +2,7 @@ import calendar
 import hashlib
 import json
 from datetime import date
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core import signing
 from django.core.exceptions import ValidationError
@@ -15,6 +15,10 @@ from funcionarios.models import Funcionario
 from .models import PlanoRateio, AplicacaoRateio, ParcelaRateio
 
 SALT = 'rateios.previa.v1'
+
+
+def arredondar_individual(valor):
+    return valor.quantize(Decimal('1'), rounding=ROUND_HALF_UP).quantize(Decimal('.01'))
 
 
 def calcular_previa(plano, folha, valor_base):
@@ -60,15 +64,14 @@ def calcular_previa(plano, folha, valor_base):
         if participantes & {f.pk for f in funcionarios}:
             raise ValidationError('Um funcionário não pode receber por mais de um grupo no mesmo rateio.')
         participantes.update(f.pk for f in funcionarios)
-        valor_grupo = (valor_base * grupo.percentual / 100).quantize(Decimal('.01'), rounding=ROUND_DOWN)
-        if valor_grupo == 0:
-            raise ValidationError(f'O valor destinado a {grupo.nome} é menor que um centavo. Revise o valor base.')
-        centavos, extras = divmod(int(valor_grupo * 100), len(funcionarios))
+        valor_teorico = valor_base * grupo.percentual / 100
+        valor_individual = arredondar_individual(valor_teorico / len(funcionarios))
+        valor_grupo = valor_individual * len(funcionarios)
         linhas = [{
             'funcionario_id': f.pk, 'nome': f.nome_completo, 'funcao': f.funcao.nome,
             'setor': f.setor.nome, 'situacao': f.status,
-            'valor': str(Decimal(centavos + (i < extras)) / 100),
-        } for i, f in enumerate(funcionarios)]
+            'valor': str(valor_individual),
+        } for f in funcionarios]
         resultado.append({
             'nome': grupo.nome, 'percentual': str(grupo.percentual),
             'funcoes': [f.nome for f in funcoes], 'funcao_ids': sorted(ids_funcoes),
@@ -76,7 +79,10 @@ def calcular_previa(plano, folha, valor_base):
             'quantidade': len(funcionarios), 'valor': str(valor_grupo), 'linhas': linhas,
         })
         total += valor_grupo
+    if total > valor_base:
+        raise ValidationError('O arredondamento ultrapassa o valor total disponível. Revise os percentuais antes de aplicar.')
     return {
+        'arredondamento': 'real_inteiro_metade_para_cima',
         'plano_id': plano.pk, 'plano_nome': plano.nome, 'provento_id': plano.provento_id,
         'provento_nome': plano.provento.nome, 'situacoes': plano.situacoes,
         'folha_id': folha.pk, 'mes': folha.mes, 'ano': folha.ano,

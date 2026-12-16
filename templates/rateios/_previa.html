@@ -12,4 +12,9 @@
     <tbody>{% for linha in grupo.linhas %}<tr class="border-b"><td class="py-3">{{ linha.nome }}</td><td class="p-3">{{ linha.funcao }}</td><td class="p-3">{{ linha.setor }}</td><td class="py-3 text-right font-semibold">R$ {{ linha.valor|floatformat:2 }}</td></tr>{% endfor %}</tbody></table></div>
 </section>
 {% endfor %}
+{% if previsao.arredondamento == 'real_inteiro_metade_para_cima' %}
+<p class="text-sm text-gray-500">Cada valor individual é arredondado para reais inteiros: até R$ 0,49 para baixo; a partir de R$ 0,50 para cima. Os totais dos grupos e o saldo sem distribuir consideram os valores arredondados, podendo diferir do percentual exato.</p>
+{% else %}
 <p class="text-sm text-gray-500">O valor de cada grupo é limitado aos centavos disponíveis. Na divisão, diferenças de um centavo são atribuídas por ordem alfabética, com desempate pelo cadastro. A soma dos valores individuais corresponde exatamente ao total do grupo.</p>
+
+{% endif %}
