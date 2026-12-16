@@ -102,11 +102,11 @@ class Funcionario(TimeStampedModel):
     def contrato_ativo(self):
         """Retorna o contrato ativo do funcionário"""
         return self.contratos.filter(
-            data_inicio__lte=timezone.now().date(),
+            data_inicio__lte=timezone.localdate(),
             data_fim__isnull=True
         ).first() or self.contratos.filter(
-            data_inicio__lte=timezone.now().date(),
-            data_fim__gte=timezone.now().date()
+            data_inicio__lte=timezone.localdate(),
+            data_fim__gte=timezone.localdate()
         ).first()
 
     def contratos_no_periodo(self, inicio, fim):

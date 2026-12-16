@@ -326,7 +326,8 @@ class HistoricoSalarialTest(TestCase):
         self.assertEqual(contrato.salario_mensal, Decimal('0'))
 
     def test_contrato_futuro_nao_muda_salario_atual(self):
-        hoje = date.today()
+        from django.utils import timezone
+        hoje = timezone.localdate()
         self.criar_contrato(data_fim=hoje)
         futuro = self.criar_contrato(data_inicio=hoje + timedelta(days=1), salario_mensal=Decimal('8000'))
         self.assertEqual(self.funcionario.salario_atual, Decimal('5000'))
@@ -347,3 +348,13 @@ class HistoricoSalarialTest(TestCase):
         funcionario = form.save()
         self.assertEqual(funcionario.salario_base, Decimal('0'))
         self.assertEqual(funcionario.salario_atual, Decimal('0'))
+
+
+    def test_contrato_vigente_respeita_data_local_na_virada_utc(self):
+        from datetime import datetime, timezone as tz
+        from django.utils import timezone
+        from unittest.mock import patch
+        self.criar_contrato(data_fim=date(2026, 12, 15))
+        self.criar_contrato(data_inicio=date(2026, 12, 16), salario_mensal=Decimal('8000'))
+        with timezone.override('America/Fortaleza'), patch('django.utils.timezone.now', return_value=datetime(2026, 12, 16, 2, 0, tzinfo=tz.utc)):
+            self.assertEqual(self.funcionario.salario_atual, Decimal('5000'))
